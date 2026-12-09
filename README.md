@@ -46,7 +46,7 @@ which port happened to be scanned first - each with the command to run next. It'
 section of the report.
 
 ```
-[*] soul-toolkit v0.3.3 :: authorized targets only (see DISCLAIMER.md)
+[*] soul-toolkit v0.3.4 :: authorized targets only (see DISCLAIMER.md)
 [*] Target: 172.29.99.10
 [>] Stage 1/4: port sweep (all 65535 TCP ports)
 [+] Open ports: 21, 80, 111, 139, 445, 875, 2049, 8080, 20048, 36981
@@ -331,6 +331,7 @@ output:
   --config FILE           settings file (default: ~/.config/soul-toolkit/config.ini)
   -v, --verbose           print every command as it runs
   -q, --quiet             warnings and errors only
+  --no-banner             don't print the S0UL banner (it only shows in an interactive terminal)
 ```
 
 ### Profiles

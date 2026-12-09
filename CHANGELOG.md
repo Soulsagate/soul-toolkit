@@ -6,6 +6,14 @@ All notable changes to this project. The format is based on
 
 ## Unreleased
 
+## 0.3.4 - 2026-12-09
+
+### Added
+
+- A "S0UL" banner with the version at the start of `toolkit recon`. It only appears when you run
+  it in a terminal: piped or redirected output, CI and the reports are unchanged. `-q` and the
+  new `--no-banner` flag turn it off.
+
 ## 0.3.3 - 2026-11-19
 
 ### Changed
