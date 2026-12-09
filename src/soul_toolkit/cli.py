@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from soul_toolkit import __version__
+from soul_toolkit import __version__, banner
 from soul_toolkit.core.log import Logger
 from soul_toolkit.core.runner import ToolMissing
 from soul_toolkit.core.target import InvalidTarget, validate_target
@@ -86,6 +86,8 @@ def add_recon_parser(sub: argparse._SubParsersAction) -> None:
                      help="settings file (default: ~/.config/soul-toolkit/config.ini, used if it exists)")
     out.add_argument("-v", "--verbose", action="store_true", help="show the commands being run")
     out.add_argument("-q", "--quiet", action="store_true", help="only print warnings and errors")
+    out.add_argument("--no-banner", action="store_true",
+                     help="don't print the S0UL banner (it only shows in an interactive terminal)")
 
     p.set_defaults(func=cmd_recon)
 
@@ -153,6 +155,8 @@ def cmd_recon(args: argparse.Namespace) -> int:
         ),
     )
 
+    if banner.should_show(quiet=args.quiet, disabled=args.no_banner):
+        banner.show(log.colour)
     if not args.quiet:
         log.info(BANNER)
         log.info(f"Target: {target}" + (f"  (profile: {profile})" if profile != "default" else ""))
