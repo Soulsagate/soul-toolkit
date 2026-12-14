@@ -33,6 +33,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install the tools recon wraps (tests that need a missing one are skipped)
         run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* /etc/apt/sources.list.d/*microsoft*   # unused by us; its repo sometimes 403s and fails the update
           sudo apt-get update -qq
           for pkg in nmap gobuster ffuf snmp snmpd onesixtyone redis-server nfs-common; do
             sudo apt-get install -y -qq "$pkg" || echo "::warning::$pkg not available, its tests will be skipped"
@@ -52,6 +53,7 @@ jobs:
           python-version: "3.13"
       - name: Install the tools recon wraps
         run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* /etc/apt/sources.list.d/*microsoft*   # unused by us; its repo sometimes 403s and fails the update
           sudo apt-get update -qq
           sudo apt-get install -y -qq nmap gobuster ffuf smbclient nfs-common
       - run: pip install -e '.[dev]'

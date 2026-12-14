@@ -25,6 +25,7 @@ jobs:
           python-version: "3.13"
       - name: Install the tools recon wraps
         run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* /etc/apt/sources.list.d/*microsoft*   # unused by us; its repo sometimes 403s and fails the update
           sudo apt-get update -qq
           sudo apt-get install -y -qq nmap gobuster ffuf smbclient nfs-common snmp
       - name: Install searchsploit (Exploit-DB)
