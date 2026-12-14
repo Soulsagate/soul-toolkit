@@ -19,12 +19,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - name: Install the tools recon wraps
         run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* /etc/apt/sources.list.d/*microsoft*   # unused by us; its repo sometimes 403s and fails the update
           sudo apt-get update -qq
           sudo apt-get install -y -qq nmap gobuster ffuf smbclient nfs-common snmp
       - name: Install searchsploit (Exploit-DB)
@@ -39,7 +40,12 @@ jobs:
           sudo curl -fsSL -o /usr/share/seclists/Discovery/Web-Content/common.txt "$base/Web-Content/common.txt"
           sudo curl -fsSL -o /usr/share/seclists/Discovery/DNS/subdomains-top1million-5000.txt "$base/DNS/subdomains-top1million-5000.txt"
       - name: Install soul-toolkit from PyPI
+        # newer pipx refuses the runner's shared /opt/pipx: give it a private home and bin dir
         run: |
+          echo "PIPX_HOME=$RUNNER_TEMP/pipx" >> "$GITHUB_ENV"
+          echo "PIPX_BIN_DIR=$RUNNER_TEMP/pipx-bin" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/pipx-bin" >> "$GITHUB_PATH"
+          export PIPX_HOME="$RUNNER_TEMP/pipx" PIPX_BIN_DIR="$RUNNER_TEMP/pipx-bin" PATH="$RUNNER_TEMP/pipx-bin:$PATH"
           python -m pip install -q pipx
           spec=soul-toolkit${{ inputs.version && format('=={0}', inputs.version) || '' }}
           pipx install "$spec"
@@ -73,7 +79,7 @@ jobs:
           echo "=====SAMPLES-BEGIN====="
           tar -C ~ -czf - samples | base64 -w 120
           echo "=====SAMPLES-END====="
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: samples
           path: ~/samples

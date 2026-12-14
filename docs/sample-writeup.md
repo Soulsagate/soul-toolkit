@@ -2,7 +2,7 @@
 title: "Soul Lab"
 room: "Soul Lab"
 target: "172.29.99.10"
-date: 2026-11-19
+date: 2026-12-14
 tags:
   - writeup
   - ftp
@@ -16,7 +16,7 @@ status: in-progress
 # Soul Lab
 
 > [!info] Target
-> `172.29.99.10` · recon by soul-toolkit v0.3.3 on 2026-11-19
+> `172.29.99.10` · recon by soul-toolkit v0.3.4 on 2026-12-14
 
 ## Recon
 
@@ -33,7 +33,7 @@ status: in-progress
 | 2049/tcp | nfs | 3-4 (RPC #100003) |
 | 8080/tcp | http | nginx 1.24.0 (Ubuntu) |
 | 20048/tcp | mountd | 1-3 (RPC #100005) |
-| 36981/tcp | nlockmgr | 4 (RPC #100021) |
+| 34193/tcp | nlockmgr | 4 (RPC #100021) |
 | 111/udp | rpcbind | 2-4 (RPC #100000) |
 | 2049/udp | nfs | 3-4 (RPC #100003) |
 
@@ -57,7 +57,7 @@ status: in-progress
 
 > [!note]- Commands run during recon
 > `nmap -sS -T4 --open -oX - -Pn -p- --min-rate 1000 172.29.99.10`  
-> `nmap -sS -T4 --open -oX - -Pn -sV -sC -p 21,80,111,139,445,875,2049,8080,20048,36981 172.29.99.10`  
+> `nmap -sS -T4 --open -oX - -Pn -sV -sC -p 21,80,111,139,445,875,2049,8080,20048,34193 172.29.99.10`  
 > `nmap -sU -T4 --open -oX - -Pn --top-ports 100 --min-rate 1000 172.29.99.10`  
 > `nmap -sU -T4 --open -oX - -Pn -sV -sC -p 111,2049 172.29.99.10`  
 > `searchsploit --json --disable-colour -t vsftpd 2.0.8`  
