@@ -179,6 +179,110 @@ def cmd_recon(args: argparse.Namespace) -> int:
     return 0
 
 
+# --------------------------------------------------------------------------- privesc
+
+
+def add_privesc_parser(sub: argparse._SubParsersAction) -> None:
+    p = sub.add_parser(
+        "privesc",
+        help="rank likely Linux privilege-escalation routes from a shell on the target",
+        description="Run a read-only collector on a box you already have a shell on, then rank the "
+                    "most promising routes to root (sudo, SUID, capabilities, cron, writable files, "
+                    "groups, creds). It runs no exploits and changes nothing on the target.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "examples:\n"
+            "  toolkit privesc --serve                 # paste the one-liner in your target shell\n"
+            "  toolkit privesc --ssh bob@10.10.42.17   # collect over an existing SSH login\n"
+            "  toolkit privesc --file out.txt          # analyze collector output you captured\n"
+            "  toolkit privesc --script > c.sh         # just print the collector to read/copy\n"
+        ),
+    )
+    src = p.add_argument_group("how to collect (pick one)")
+    mode = src.add_mutually_exclusive_group()
+    mode.add_argument("--serve", action="store_true",
+                      help="host the collector over HTTP and wait for the target to call back")
+    mode.add_argument("--ssh", metavar="USER@HOST",
+                      help="run the collector over an existing SSH login and read the result back")
+    mode.add_argument("--file", metavar="FILE", help="analyze collector output already saved to a file")
+    mode.add_argument("--script", action="store_true",
+                      help="print the read-only collector script and exit (copy it to the target yourself)")
+
+    serve = p.add_argument_group("serve options")
+    serve.add_argument("--port", type=int, default=8000, metavar="N", help="port to listen on (default 8000)")
+    serve.add_argument("--ip", metavar="ADDR", help="address to show in the one-liner (default: auto-detect)")
+    serve.add_argument("--wget", action="store_true", help="give a wget one-liner instead of curl")
+    serve.add_argument("--wait", type=int, default=600, metavar="SEC",
+                       help="seconds to wait for the target to call back (default 600)")
+
+    out = p.add_argument_group("output")
+    out.add_argument("-n", "--name", help="label for the results subfolder (default: the host or 'local')")
+    out.add_argument("-o", "--output", help="output directory (default: ./results)")
+    out.add_argument("-v", "--verbose", action="store_true", help="show the commands being run")
+    out.add_argument("-q", "--quiet", action="store_true", help="only print warnings and errors")
+    out.add_argument("--no-banner", action="store_true",
+                     help="don't print the S0UL banner (it only shows in an interactive terminal)")
+    p.set_defaults(func=cmd_privesc)
+
+
+def cmd_privesc(args: argparse.Namespace) -> int:
+    from soul_toolkit.privesc import collector
+    from soul_toolkit.privesc.engine import PrivescConfig, PrivescError, run_privesc
+
+    log = Logger(verbose=args.verbose, quiet=args.quiet)
+
+    if args.script:
+        print(collector.script_text(), end="")
+        return 0
+
+    if args.ssh:
+        mode, host, name = "ssh", args.ssh, args.name or args.ssh.rpartition("@")[2]
+    elif args.file:
+        infile = Path(args.file).expanduser()
+        if not infile.is_file():
+            log.error(f"file not found: {infile}")
+            return 2
+        mode, host, name = "file", "", args.name or "local"
+    elif args.serve:
+        mode, host, name = "serve", "", args.name or "target"
+    else:
+        log.error("pick how to collect: --serve, --ssh USER@HOST, --file FILE, or --script")
+        return 2
+
+    cfg = PrivescConfig(
+        mode=mode,
+        output=Path(args.output).expanduser() if args.output else Path("results"),
+        name=name,
+        host=host,
+        port=args.port,
+        bind_ip=args.ip or "",
+        wget=args.wget,
+        timeout=max(5, args.wait),
+        infile=Path(args.file).expanduser() if args.file else None,
+    )
+
+    if banner.should_show(quiet=args.quiet, disabled=args.no_banner):
+        banner.show(log.colour)
+    if not args.quiet:
+        log.info(BANNER)
+
+    try:
+        run_privesc(cfg, log)
+    except ToolMissing as exc:
+        log.error(str(exc))
+        return 127
+    except PrivescError as exc:
+        log.error(str(exc))
+        return 1
+    except OSError as exc:
+        log.error(f"{exc.strerror or exc}: {exc.filename or ''}".rstrip(": "))
+        return 1
+    except KeyboardInterrupt:
+        log.warn("Interrupted.")
+        return 130
+    return 0
+
+
 # --------------------------------------------------------------------------- doctor
 
 
@@ -259,6 +363,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"soul-toolkit {__version__}")
     sub = parser.add_subparsers(dest="command", metavar="<command>")
     add_recon_parser(sub)
+    add_privesc_parser(sub)
     add_doctor_parser(sub)
     add_config_parser(sub)
     return parser

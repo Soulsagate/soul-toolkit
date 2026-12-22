@@ -44,7 +44,7 @@ soul-toolkit = "soul_toolkit.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-soul_toolkit = ["data/*.txt"]
+soul_toolkit = ["data/*.txt", "data/*.sh"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

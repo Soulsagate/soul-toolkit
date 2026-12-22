@@ -1,0 +1,158 @@
+#!/bin/sh
+# soul-toolkit privesc collector. POSIX sh, read-only: it reads the system and
+# prints facts in a sectioned format the analyzer parses. It changes nothing on
+# the target, runs no exploits, and writes no files. Safe to read before running.
+#
+# Output format: lines between "##BEGIN <name>" and "##END <name>" belong to
+# section <name>. The analyzer never trusts the target to score anything; it
+# only reads these facts.
+
+SOUL_PRIVESC_VERSION=1
+# Keep output stable and parseable regardless of the target's locale.
+LC_ALL=C
+export LC_ALL
+
+emit_begin() { printf '##BEGIN %s\n' "$1"; }
+emit_end() { printf '##END %s\n' "$1"; }
+
+# A curated list of files whose writability or readability decides a privesc
+# route. The analyzer reads the W/R/- marker; it never re-tests on its own.
+CRITICAL_FILES="/etc/passwd /etc/shadow /etc/sudoers /etc/crontab /etc/group /etc/ld.so.conf"
+CRITICAL_DIRS="/etc/cron.d /etc/cron.daily /etc/cron.hourly /etc/cron.weekly /etc/cron.monthly /etc/sudoers.d /etc/systemd/system /etc/ld.so.conf.d"
+
+mark_path() {
+    # "W path" writable, "R path" readable-not-writable, "- path" neither, "x path" absent.
+    if [ ! -e "$1" ]; then printf 'x %s\n' "$1"; return; fi
+    if [ -w "$1" ]; then printf 'W %s\n' "$1"
+    elif [ -r "$1" ]; then printf 'R %s\n' "$1"
+    else printf -- '- %s\n' "$1"; fi
+}
+
+printf '##SOUL-PRIVESC v%s\n' "$SOUL_PRIVESC_VERSION"
+
+# ---- meta ---------------------------------------------------------------
+emit_begin meta
+printf 'user=%s\n' "$(id -un 2>/dev/null || whoami 2>/dev/null)"
+printf 'id=%s\n' "$(id 2>/dev/null)"
+printf 'hostname=%s\n' "$(hostname 2>/dev/null || cat /proc/sys/kernel/hostname 2>/dev/null)"
+printf 'uname=%s\n' "$(uname -a 2>/dev/null)"
+printf 'kernel=%s\n' "$(uname -r 2>/dev/null)"
+if [ -r /etc/os-release ]; then
+    # shellcheck disable=SC1091
+    . /etc/os-release 2>/dev/null
+    printf 'os=%s\n' "$PRETTY_NAME"
+fi
+printf 'path=%s\n' "$PATH"
+printf 'shell=%s\n' "$SHELL"
+sudo_v=$(sudo -V 2>/dev/null | head -n1)
+[ -n "$sudo_v" ] && printf 'sudo_version=%s\n' "$sudo_v"
+emit_end meta
+
+# ---- sudo rights (no password prompt, never triggers one) ---------------
+emit_begin sudo
+# -n never prompts; if a password is required it just fails, changing nothing.
+sudo -n -l 2>/dev/null
+emit_end sudo
+
+# ---- SUID / SGID binaries ----------------------------------------------
+emit_begin suid
+find / -perm -4000 -type f 2>/dev/null
+emit_end suid
+
+emit_begin sgid
+find / -perm -2000 -type f 2>/dev/null
+emit_end sgid
+
+# ---- file capabilities --------------------------------------------------
+emit_begin caps
+if command -v getcap >/dev/null 2>&1; then
+    getcap -r / 2>/dev/null
+else
+    printf '##no-getcap\n'
+fi
+emit_end caps
+
+# ---- cron ---------------------------------------------------------------
+emit_begin cron_crontab
+[ -r /etc/crontab ] && cat /etc/crontab 2>/dev/null
+emit_end cron_crontab
+
+emit_begin cron_files
+for d in /etc/cron.d /etc/cron.hourly /etc/cron.daily /etc/cron.weekly /etc/cron.monthly; do
+    [ -d "$d" ] || continue
+    for f in "$d"/*; do
+        [ -e "$f" ] || continue
+        mark_path "$f"
+    done
+done
+emit_end cron_files
+
+# Scripts referenced in /etc/crontab and /etc/cron.d, with their writability.
+emit_begin cron_scripts
+for src in /etc/crontab /etc/cron.d/*; do
+    [ -r "$src" ] || continue
+    # Pull absolute paths that look like scripts out of the cron lines.
+    awk '/^[^#]/ { for (i=1;i<=NF;i++) if ($i ~ /^\//) print $i }' "$src" 2>/dev/null
+done | sort -u | while read -r p; do
+    [ -n "$p" ] && mark_path "$p"
+done
+emit_end cron_scripts
+
+# ---- systemd timers -----------------------------------------------------
+emit_begin timers
+if command -v systemctl >/dev/null 2>&1; then
+    systemctl list-timers --all --no-pager 2>/dev/null | head -n 40
+else
+    printf '##no-systemctl\n'
+fi
+emit_end timers
+
+# ---- critical files: readability / writability --------------------------
+emit_begin critical
+for f in $CRITICAL_FILES; do mark_path "$f"; done
+for d in $CRITICAL_DIRS; do mark_path "$d"; done
+emit_end critical
+
+# ---- world/group-writable service & script files we could hijack --------
+emit_begin writable_units
+# Writable .service / .timer files run as whatever User= they set (often root).
+find /etc/systemd/system /lib/systemd/system /usr/lib/systemd/system -type f \
+    \( -name '*.service' -o -name '*.timer' \) -writable 2>/dev/null | head -n 40
+emit_end writable_units
+
+# ---- NFS exports (no_root_squash is a classic root route) ---------------
+emit_begin exports
+[ -r /etc/exports ] && cat /etc/exports 2>/dev/null
+emit_end exports
+
+# ---- credentials & keys we can read ------------------------------------
+emit_begin ssh_keys
+# Private keys readable by us, in homes and common spots.
+find /home /root /tmp /var /opt -maxdepth 4 -type f \( -name 'id_rsa' -o -name 'id_ecdsa' \
+    -o -name 'id_ed25519' -o -name 'id_dsa' \) 2>/dev/null | while read -r k; do
+    [ -r "$k" ] && printf 'R %s\n' "$k"
+done | head -n 20
+emit_end ssh_keys
+
+emit_begin configs
+# Config files we can read that mention a password. Scoped to the usual spots so
+# this stays fast; the analyzer only reports the paths, never the contents here.
+for base in /var/www /home /opt /etc; do
+    [ -d "$base" ] || continue
+    grep -rIl -e 'password' -e 'passwd' -e 'DB_PASS' "$base" 2>/dev/null
+done | grep -Ev '\.(png|jpg|gif|svg|woff2?|ttf|min\.js|min\.css)$' | sort -u | head -n 25
+emit_end configs
+
+emit_begin history
+for h in /home/*/.bash_history /root/.bash_history /home/*/.zsh_history; do
+    [ -r "$h" ] || continue
+    printf 'R %s\n' "$h"
+done 2>/dev/null | head -n 20
+emit_end history
+
+# ---- processes (pspy-lite: a single snapshot of what runs as root) ------
+emit_begin procs
+ps -eo user,pid,cmd 2>/dev/null | grep -E '^root' | grep -Ev 'ps -eo|\[' | head -n 40
+emit_end procs
+
+printf '##SOUL-PRIVESC-END\n'

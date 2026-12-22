@@ -6,6 +6,17 @@ All notable changes to this project. The format is based on
 
 ## Unreleased
 
+### Added
+
+- New `toolkit privesc` command: Linux privilege-escalation enumeration. A read-only collector
+  runs on a box you already have a shell on (via `--serve`, `--ssh`, or `--file`), and the output
+  is ranked into a "Where to start" list, the same style as recon. Checks sudo rights (mapped to
+  GTFOBins), SUID/SGID, capabilities, cron and writable cron scripts, writable systemd units,
+  dangerous groups (docker/lxd/disk/shadow), writable critical files, readable `/etc/shadow`, NFS
+  `no_root_squash`, SSH keys and password-bearing configs, and sudo/kernel versions (Baron
+  Samedit, PwnKit, Dirty Pipe). Runs no exploits and changes nothing on the target. Report lands
+  at `results/<name>/privesc.md`.
+
 ## 0.3.4 - 2026-12-09
 
 ### Added

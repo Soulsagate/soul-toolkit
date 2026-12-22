@@ -1,0 +1,80 @@
+##SOUL-PRIVESC v1
+##BEGIN meta
+user=www-data
+id=uid=33(www-data) gid=33(www-data) groups=33(www-data),999(docker)
+hostname=web01
+uname=Linux web01 5.13.0-30-generic #33-Ubuntu SMP x86_64 GNU/Linux
+kernel=5.13.0-30-generic
+os=Ubuntu 20.04.3 LTS
+path=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+shell=/usr/sbin/nologin
+sudo_version=Sudo version 1.8.31
+##END meta
+##BEGIN sudo
+User www-data may run the following commands on web01:
+    (root) NOPASSWD: /usr/bin/find
+    (root) NOPASSWD: /usr/bin/systemctl restart apache2
+##END sudo
+##BEGIN suid
+/usr/bin/sudo
+/usr/bin/passwd
+/usr/bin/mount
+/usr/bin/nmap
+/usr/bin/pkexec
+/opt/backup/backup-suid
+##END suid
+##BEGIN sgid
+/usr/bin/wall
+##END sgid
+##BEGIN caps
+/usr/bin/python3.8 cap_setuid+ep
+/usr/bin/ping cap_net_raw+ep
+##END caps
+##BEGIN cron_crontab
+# m h dom mon dow user  command
+*/5 *   * * *   root    /opt/scripts/cleanup.sh
+##END cron_crontab
+##BEGIN cron_files
+- /etc/cron.daily/apt-compat
+- /etc/cron.daily/logrotate
+##END cron_files
+##BEGIN cron_scripts
+W /opt/scripts/cleanup.sh
+##END cron_scripts
+##BEGIN timers
+NEXT                        LEFT     UNIT              ACTIVATES
+Thu 2026-12-24 06:00:00 UTC 6h left  apt-daily.timer   apt-daily.service
+##END timers
+##BEGIN critical
+R /etc/passwd
+- /etc/shadow
+- /etc/sudoers
+x /etc/ld.so.conf
+R /etc/group
+- /etc/crontab
+R /etc/cron.d
+- /etc/sudoers.d
+- /etc/systemd/system
+R /etc/ld.so.conf.d
+##END critical
+##BEGIN writable_units
+##END writable_units
+##BEGIN exports
+/srv/share 10.10.0.0/16(rw,sync,no_root_squash)
+##END exports
+##BEGIN ssh_keys
+R /home/dev/.ssh/id_rsa
+##END ssh_keys
+##BEGIN configs
+/var/www/html/config.php
+/var/www/html/wp-config.php
+##END configs
+##BEGIN history
+R /home/dev/.bash_history
+##END history
+##BEGIN procs
+root       1 /sbin/init
+root     812 /usr/sbin/apache2 -k start
+root     940 /opt/scripts/watcher
+##END procs
+##SOUL-PRIVESC-END
