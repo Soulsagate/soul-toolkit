@@ -192,7 +192,7 @@ def test_cli_file_mode_end_to_end(tmp_path):
     assert (out / "web01" / "privesc.md").is_file()
 
 
-def test_cli_privesc_has_no_banner_in_piped_output(capsys):
-    cli.main(["privesc", "--file", str(FIXTURE), "-o", str(FIXTURE.parent / "_tmp"), "-q"])
+def test_cli_privesc_has_no_banner_in_piped_output(capsys, tmp_path):
+    cli.main(["privesc", "--file", str(FIXTURE), "-o", str(tmp_path), "-q"])
     err = capsys.readouterr().err
     assert "____" not in err  # banner suppressed when stderr isn't a TTY
