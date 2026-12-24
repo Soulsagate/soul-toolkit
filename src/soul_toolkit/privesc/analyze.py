@@ -69,6 +69,10 @@ class PrivescResult:
     leads: list[Lead] = field(default_factory=list)
     checked_clean: list[str] = field(default_factory=list)  # checks that found nothing
     not_checked: list[str] = field(default_factory=list)    # checks the target didn't let us do
+    evidence: dict[int, list[Finding]] = field(default_factory=dict)  # id(lead) -> what it rests on
+
+    def because(self, lead: Lead) -> list[Finding]:
+        return self.evidence.get(id(lead), [])
 
 
 class _Collector:
@@ -77,12 +81,18 @@ class _Collector:
         self.skipped: list[str] = []
         self.findings: list[Finding] = []
         self.leads: list[Lead] = []
+        self.evidence: dict[int, list[Finding]] = {}
 
-    def finding(self, module: str, title: str, severity: str = "info", detail: str = "", data=None) -> None:
+    def finding(self, module: str, title: str, severity: str = "info", detail: str = "",
+                data=None) -> Finding:
         self.findings.append(Finding(module, 0, title, severity, detail, data or {}))
+        return self.findings[-1]
 
-    def lead(self, kind: str, title: str, why: str, command: str = "") -> None:
-        self.leads.append(Lead(kind, 0, title, why, command, score_for(kind)))
+    def lead(self, kind: str, title: str, why: str, command: str = "", because: list[Finding] | None = None) -> None:
+        """*because* is what the lead rests on; by default the finding reported just before it."""
+        lead = Lead(kind, 0, title, why, command, score_for(kind))
+        self.leads.append(lead)
+        self.evidence[id(lead)] = self.findings[-1:] if because is None else because
 
 
 # --------------------------------------------------------------------------- sudo
@@ -138,7 +148,7 @@ def _check_sudo(f: Facts, c: _Collector) -> None:
                "sudo -l")
 
     seen: set[tuple[str, str]] = set()
-    unrestricted: dict[str, list[str]] = {}   # effect -> binaries you may run as root with any arguments
+    unrestricted: Unrestricted = {}
     for r in rules:
         if (r.runas, r.binary) in seen:
             continue
@@ -171,31 +181,37 @@ MANY_SUDO = 3
 _EFFECT = {"shell": "root shell", "write": "write any file as root", "read": "read any file as root"}
 
 
-def _sudo_leads(c: _Collector, unrestricted: dict[str, list[str]]) -> None:
+# effect -> binaries you may run as root with any arguments, each with its finding
+Unrestricted = dict[str, list[tuple[str, Finding]]]
+
+
+def _sudo_leads(c: _Collector, unrestricted: Unrestricted) -> None:
     """One route per binary, or a single route when there are many that all end the same way."""
-    for effect, paths in unrestricted.items():
+    for effect, items in unrestricted.items():
+        paths = [path for path, _ in items]
         kind, what = ("sudo-gtfo" if effect == "shell" else "sudo-file"), _EFFECT[effect]
         names = [gtfobins.basename(p) for p in paths]
         if len(paths) > MANY_SUDO:
             best = min(paths, key=lambda p: gtfobins.ORDER.index(gtfobins.lookup(p).name))
             c.lead(kind, f"sudo {gtfobins.basename(best)}, or {len(paths) - 1} others -> {what}",
                    f"Any one of these works, as root with any arguments: {', '.join(names)}. The Sudo section "
-                   "of that page has the command.", gtfobins.lookup(best).url)
+                   "of that page has the command.", gtfobins.lookup(best).url, [x for _, x in items])
             continue
-        for path, name in zip(paths, names):
+        for (path, finding), name in zip(items, names):
             c.lead(kind, f"sudo {name} -> {what}",
                    f"You can run {path} as root, with any arguments. The Sudo section of that page has "
-                   "the command.", gtfobins.lookup(path).url)
+                   "the command.", gtfobins.lookup(path).url, [finding])
 
 
 def _sudo_binary(c: _Collector, r: SudoRule, base: str, tag: str, full: str,
-                 unrestricted: dict[str, list[str]]) -> None:
+                 unrestricted: Unrestricted) -> None:
     gt = gtfobins.lookup(r.binary)
     if gt and gt.sudo and not r.args:
         what = _EFFECT[gt.sudo]
-        c.finding("sudo", f"sudo: {base} as root{tag}", "high",
+        found = c.finding(
+                  "sudo", f"sudo: {base} as root{tag}", "high",
                   f"You can run `{r.binary}` as root with any arguments: {what}.", {"url": gt.url})
-        unrestricted.setdefault(gt.sudo, []).append(r.binary)
+        unrestricted.setdefault(gt.sudo, []).append((r.binary, found))
         return
     fixed = " The arguments are fixed, so the usual tricks don't apply directly." if r.args else ""
     c.finding("sudo", f"sudo: {base} as root{tag}", "medium",
@@ -563,5 +579,6 @@ def analyze(facts: Facts, target: str = "TARGET_IP") -> PrivescResult:
             result.checked_clean.append(label)
         result.findings.extend(c.findings)
         result.leads.extend(c.leads)
+        result.evidence.update(c.evidence)
     result.leads = leads_mod.rank(result.leads)
     return result

@@ -374,3 +374,24 @@ echo '{answer}'; exit {code}
     out = subprocess.run(["sh", "-c", block], capture_output=True, text=True,
                          env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}).stdout
     assert out.rstrip("\n") == expected
+
+
+def test_routes_carry_the_findings_they_rest_on():
+    r = analyze(_facts(sudo=OLD_SUDO, suid="/opt/odd"))
+    by_kind = {ld.kind: r.because(ld) for ld in r.leads}
+    assert len(by_kind["sudo-gtfo"]) == 10
+    assert [x.title for x in by_kind["sudo-preload"]] == ["sudo keeps LD_PRELOAD"]
+    assert by_kind["suid-unknown"][0].data["lines"] == ["/opt/odd"]
+
+
+def test_every_lead_kind_has_an_explanation():
+    from soul_toolkit.core.models import Lead
+    from soul_toolkit.privesc.report_html import _idea
+
+    assert [k for k in SCORES if not _idea(Lead(k, 0, "t", "w"))] == []
+
+
+def test_html_links_findings_to_their_route(result):
+    from soul_toolkit.privesc.report_html import render_html
+
+    assert 'data-goto="1"' in render_html(result)

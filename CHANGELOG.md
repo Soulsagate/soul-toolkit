@@ -16,7 +16,7 @@ All notable changes to this project. The format is based on
   `no_root_squash`, SSH keys and password-bearing configs, and sudo/kernel versions (Baron
   Samedit, PwnKit, Dirty Pipe). Runs no exploits and changes nothing on the target. Report lands
   at `results/<ip>/`: `privesc.html` (a map of the routes to root, where you can mark what you
-  tried), `privesc.md` and `privesc.json`.
+  tried, keep notes and copy a writeup draft), `privesc.md` and `privesc.json`.
 
 ## 0.3.4 - 2026-12-09
 

@@ -425,8 +425,9 @@ toolkit privesc --file collect-out.txt
 ```
 
 Open `results/<ip>/privesc.html` for the report: a map of every route from your user to root. Pick a
-route to see why it works, which machine to run the command on, and how to tell it worked, then mark
-what you tried. `privesc.md` and `privesc.json` hold the same results. It won't
+route to see why it works, which machine to run the command on, and how to tell it worked. Mark what
+you tried and add notes, then copy them out as a Markdown writeup draft. Marks and notes stay in your
+browser. `privesc.md` and `privesc.json` hold the same results. It won't
 match LinPEAS for coverage - it's a cleaner, ranked front end for the checks that win most boxes,
 built into the toolkit you already use.
 

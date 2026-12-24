@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import time
 from pathlib import Path
 
 from soul_toolkit import __version__
@@ -136,7 +135,8 @@ def write_reports(r: PrivescResult, outdir: Path) -> tuple[Path, Path]:
     md = outdir / "privesc.md"
     js = outdir / "privesc.json"
     md.write_text(render_markdown(r), encoding="utf-8")
-    run_id = f"{r.facts.user}@{r.facts.hostname}:{int(time.time())}"
+    # The page keeps your marks and notes under this key, so running again on the same box keeps them.
+    run_id = f"{outdir.name}/{r.facts.user}@{r.facts.hostname}"
     md.with_suffix(".html").write_text(render_html(r, run_id), encoding="utf-8")
     js.write_text(json.dumps(to_dict(r), indent=2), encoding="utf-8")
     return md, js
