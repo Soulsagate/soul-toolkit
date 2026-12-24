@@ -266,3 +266,61 @@ def test_baron_samedit_version_range(version, vulnerable):
     facts = _facts()
     facts.meta["sudo_version"] = f"Sudo version {version}"
     assert any(ld.kind == "sudo-baron-samedit" for ld in analyze(facts).leads) is vulnerable
+
+
+# --------------------------------------------------------------------------- HTML route map
+
+def test_html_is_well_formed_and_makes_no_requests(result):
+    import re
+
+    from soul_toolkit.privesc.report_html import render_html
+    from test_report_html import _Balance
+
+    page = render_html(result)
+    p = _Balance()
+    p.feed(page)
+    assert p.errors == [] and p.stack == []
+    assert not re.search(r"<(?:script|img|link|iframe)[^>]+(?:src|href)=|@import|url\(", page)
+
+
+def test_html_has_every_route_on_the_map_and_in_detail(result):
+    from soul_toolkit.privesc.report_html import render_html
+
+    page = render_html(result)
+    for i in range(1, len(result.leads) + 1):
+        assert f'href="#route-{i}"' in page and f'id="route-{i}"' in page
+
+
+def test_html_says_which_machine_to_use(result):
+    from soul_toolkit.privesc.report_html import render_html
+
+    page = render_html(result)
+    assert "Run on the target (web01), as www-data" in page
+    assert "Run on your own machine" in page   # the NFS mount
+
+
+def test_html_escapes_target_text():
+    from soul_toolkit.privesc.report_html import render_html
+
+    facts = _facts(suid="/opt/<script>alert(1)</script>")
+    facts.meta["hostname"] = '"><img src=x>'
+    page = render_html(analyze(facts))
+    assert "<script>alert(1)" not in page and "<img" not in page
+
+
+def test_html_without_routes_or_as_root():
+    from soul_toolkit.privesc.report_html import render_html
+
+    assert "No route found" in render_html(analyze(_facts()))
+    assert "Already root" in render_html(analyze(_facts("uid=0(root) gid=0(root) groups=0(root)")))
+
+
+def test_html_shows_a_check_that_was_blocked():
+    from soul_toolkit.privesc.report_html import render_html
+
+    assert "Could not check: " in render_html(analyze(_facts(sudo="##password-required")))
+
+
+def test_reports_include_html(result, tmp_path):
+    md, _ = write_reports(result, tmp_path)
+    assert md.with_suffix(".html").is_file()

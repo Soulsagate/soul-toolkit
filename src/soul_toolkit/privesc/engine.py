@@ -19,7 +19,7 @@ from pathlib import Path
 from soul_toolkit.core import runner
 from soul_toolkit.core.log import Logger
 from soul_toolkit.privesc import collector
-from soul_toolkit.privesc.analyze import PrivescResult, analyze
+from soul_toolkit.privesc.analyze import PrivescResult, analyze, runs_on
 from soul_toolkit.privesc.parse import CollectorError, parse
 from soul_toolkit.privesc.report import write_reports
 from soul_toolkit.recon.engine import display_path, open_command
@@ -167,9 +167,13 @@ def _report(cfg: PrivescConfig, result: PrivescResult, log: Logger) -> None:
     _print_where_to_start(result, log)
     for item in result.not_checked:
         log.warn(f"Could not check {item}")
-    log.ok(f"Report: {md}  (JSON: {js.name})")
+    log.ok(f"Report: {md}  (+ privesc.html, {js.name})")
     log.ok(f"Saved in: {display_path(outdir)}/")
-    log.line(f"    open the report: {open_command(md)}")
+    log.line(f"    open the report: {open_command(md.with_suffix('.html'))}")
+
+
+# Said out loud because the report is read on one machine and most commands belong on the other.
+_NEXT = {"target": "on the target", "you": "on your machine", "read": "read"}
 
 
 def _print_where_to_start(result: PrivescResult, log: Logger) -> None:
@@ -189,7 +193,7 @@ def _print_where_to_start(result: PrivescResult, log: Logger) -> None:
         log.line(f"    {i}. {lead.title}")
         log.line(f"       why:  {lead.why}")
         if lead.command:
-            log.line(f"       next: {lead.command}")
+            log.line(f"       {_NEXT[runs_on(lead)]}: {lead.command}")
 
 
 _SAFE = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")

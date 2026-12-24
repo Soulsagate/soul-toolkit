@@ -424,7 +424,9 @@ toolkit privesc --script > collect.sh     # read it, copy it to the target, run 
 toolkit privesc --file collect-out.txt
 ```
 
-The report lands next to recon's, in `results/<name>/privesc.md` (plus `privesc.json`). It won't
+Open `results/<ip>/privesc.html` for the report: a map of every route from your user to root. Pick a
+route to see why it works, which machine to run the command on, and how to tell it worked, then mark
+what you tried. `privesc.md` and `privesc.json` hold the same results. It won't
 match LinPEAS for coverage - it's a cleaner, ranked front end for the checks that win most boxes,
 built into the toolkit you already use.
 

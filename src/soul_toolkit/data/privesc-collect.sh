@@ -48,6 +48,10 @@ if [ -r /etc/os-release ]; then
     # shellcheck disable=SC1091
     . /etc/os-release 2>/dev/null
     printf 'os=%s\n' "$PRETTY_NAME"
+elif [ -r /etc/debian_version ]; then   # before 2012 or so there was no os-release
+    printf 'os=Debian %s\n' "$(cat /etc/debian_version)"
+elif [ -r /etc/redhat-release ]; then
+    printf 'os=%s\n' "$(cat /etc/redhat-release)"
 fi
 printf 'path=%s\n' "$PATH"
 printf 'shell=%s\n' "$SHELL"

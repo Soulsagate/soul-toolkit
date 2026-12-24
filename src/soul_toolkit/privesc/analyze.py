@@ -381,7 +381,7 @@ def _check_exports(f: Facts, c: _Collector) -> None:
                       "in it, and run that SUID binary here.")
             c.lead("nfs-norootsquash", f"Mount {share} and plant a SUID binary",
                    "no_root_squash means root on the client is root on the share.",
-                   f"sudo mount -t nfs {c.target}:{share} /mnt  # on your own machine")
+                   f"sudo mount -t nfs {c.target}:{share} /mnt")
 
 
 # --------------------------------------------------------------------------- groups
@@ -507,6 +507,15 @@ _CHECKS = [
     ("credentials and keys", _check_creds),
     ("kernel and sudo versions", _check_system),
 ]
+
+CHECK_NAMES = tuple(label for label, _ in _CHECKS)
+
+
+def runs_on(lead: Lead) -> str:
+    """Where a lead's command belongs: "target", "you" (the attacking machine) or "read" (a link)."""
+    if lead.command.startswith("https://"):
+        return "read"
+    return "you" if lead.kind == "nfs-norootsquash" else "target"
 
 
 def analyze(facts: Facts, target: str = "TARGET_IP") -> PrivescResult:

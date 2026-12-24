@@ -1,12 +1,14 @@
-"""Render a PrivescResult as privesc.md and privesc.json."""
+"""Render a PrivescResult as privesc.md, privesc.html and privesc.json."""
 
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
 from soul_toolkit import __version__
 from soul_toolkit.privesc.analyze import PrivescResult
+from soul_toolkit.privesc.report_html import render_html
 from soul_toolkit.recon import leads as leads_mod
 
 _BADGE = {"high": "🔴 HIGH", "medium": "🟠 MEDIUM", "low": "🟡 LOW", "info": "🔵 INFO"}
@@ -126,7 +128,7 @@ def to_dict(r: PrivescResult) -> dict:
 
 
 def write_reports(r: PrivescResult, outdir: Path) -> tuple[Path, Path]:
-    """Write privesc.md and privesc.json. Returns (privesc.md, privesc.json)."""
+    """Write privesc.md, privesc.html and privesc.json. Returns (privesc.md, privesc.json)."""
     outdir.mkdir(parents=True, exist_ok=True)
     # No path-scrubbing here: unlike recon, every path in a privesc report is a
     # target-side fact (/root, /home/dev, cron scripts), not the operator's local
@@ -134,5 +136,7 @@ def write_reports(r: PrivescResult, outdir: Path) -> tuple[Path, Path]:
     md = outdir / "privesc.md"
     js = outdir / "privesc.json"
     md.write_text(render_markdown(r), encoding="utf-8")
+    run_id = f"{r.facts.user}@{r.facts.hostname}:{int(time.time())}"
+    md.with_suffix(".html").write_text(render_html(r, run_id), encoding="utf-8")
     js.write_text(json.dumps(to_dict(r), indent=2), encoding="utf-8")
     return md, js
