@@ -4,14 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "soul-toolkit"
-version = "0.3.4"
-description = "Recon for authorized labs and CTFs: staged nmap plus per-service checks, ending in a ranked 'Where to start' list."
+version = "0.4.0"
+description = "Recon and Linux privilege escalation for authorized labs and CTFs, ending in a ranked list of what to try next."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.9"
 authors = [{ name = "S0uls" }]
-keywords = ["pentest", "recon", "nmap", "gobuster", "ctf", "tryhackme", "security"]
+keywords = ["pentest", "recon", "nmap", "gobuster", "privilege-escalation", "privesc", "enumeration", "ctf", "tryhackme", "security"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.9",
@@ -44,7 +44,7 @@ soul-toolkit = "soul_toolkit.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-soul_toolkit = ["data/*.txt"]
+soul_toolkit = ["data/*.txt", "data/*.sh"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

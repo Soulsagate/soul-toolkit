@@ -160,3 +160,62 @@ def test_where_to_start_and_reports(result):
     assert (out / "report.html").read_text().startswith("<!doctype html>")
     assert json.loads((out / "findings.json").read_text())["target"] == TARGET
     assert 'room: "Soul Lab"' in (out / "writeup.md").read_text()
+
+
+# --------------------------------------------------------------------------- privesc
+
+PRIVESC_TARGET = "172.29.99.20"
+
+
+@pytest.fixture(scope="module")
+def privesc_result(lab, tmp_path_factory):
+    """A real `toolkit privesc --ssh` run, logged in with a throwaway key."""
+    from soul_toolkit.privesc.engine import PrivescConfig, run_privesc
+
+    for tool in ("ssh", "ssh-keygen"):
+        if not shutil.which(tool):
+            _skip_or_fail(f"{tool} not installed")
+    tmp = tmp_path_factory.mktemp("lab-privesc")
+    key = tmp / "key"
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
+    subprocess.run(
+        [*COMPOSE, "exec", "-T", "-u", "guest", "privesc", "sh", "-c",
+         "umask 077; mkdir -p ~/.ssh; cat > ~/.ssh/authorized_keys"],
+        input=key.with_suffix(".pub").read_text(), text=True, check=True, timeout=60)
+    cfg = PrivescConfig(
+        mode="ssh", host=f"guest@{PRIVESC_TARGET}", name=PRIVESC_TARGET, output=tmp, timeout=300,
+        ssh_options=[f"IdentityFile={key}", "IdentitiesOnly=yes", "BatchMode=yes", "StrictHostKeyChecking=no",
+                     f"UserKnownHostsFile={tmp / 'known_hosts'}"])
+    return run_privesc(cfg, Logger(quiet=True)), tmp / PRIVESC_TARGET
+
+
+def test_privesc_finds_every_planted_route(privesc_result):
+    r, _ = privesc_result
+    assert r.facts.user == "guest"
+    found = {(ld.kind, ld.title) for ld in r.leads}
+    for kind, words in (
+        ("sudo-gtfo", "sudo find"), ("cron-writable", "/opt/scripts/cleanup.sh"), ("cron-writable", "/tmp/gone.sh"),
+        ("cron-wildcard", "tar * in /home/guest"), ("caps-setuid", "python3.12"), ("suid-file", "base64"),
+        ("suid-owner", "runs as anna"), ("sudo-user", "Become anna"), ("creds-config", "Read configs"),
+    ):
+        assert any(k == kind and words in title for k, title in found), (kind, words, sorted(found))
+
+
+def test_privesc_ignores_the_decoys(privesc_result):
+    r, _ = privesc_result
+    text = " ".join(f"{ld.title} {ld.command}" for ld in r.leads)
+    assert "/dev/null" not in text                      # an argument in a cron line, not a script
+    assert "* in /etc/ssh" not in text                  # tar on *, but guest can't write there
+    service = [ld for ld in r.leads if "service" in ld.title]
+    assert [ld.kind for ld in service] == ["sudo-other"]  # its arguments are fixed
+
+
+def test_privesc_follows_the_vpn_config(privesc_result):
+    r, _ = privesc_result
+    files = next(f for f in r.findings if f.title == "Config files mentioning a password").data["lines"]
+    assert "/etc/openvpn/login.txt" in files
+
+
+def test_privesc_reports_written(privesc_result):
+    _, out = privesc_result
+    assert {"privesc.md", "privesc.html", "privesc.json"} <= {p.name for p in out.iterdir()}

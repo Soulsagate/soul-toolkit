@@ -6,6 +6,29 @@ All notable changes to this project. The format is based on
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-24
+
+### Added
+
+- **`toolkit privesc`**: Linux privilege escalation. It looks at a box you have a shell on with a
+  read-only script and ranks the routes from your user to root. Get the facts over SSH (`--ssh`),
+  through a one-liner you paste into a reverse shell (`--serve`), or from output you bring back
+  yourself (`--file`).
+- It checks sudo rights and SUID programs against the 460 or so programs GTFOBins lists, plus
+  capabilities, cron (editable scripts, missing scripts found through cron's own `PATH`, wildcards),
+  file permissions, groups, passwords left in files, NFS exports, MySQL running as root, and
+  versions with known flaws. It also says what it could not check.
+- **`privesc.html`**: a map of the routes. Pick one to see why it works, what to do, which machine
+  to do it on, and how to tell it worked. Mark what you tried, keep notes, and copy them out as a
+  Markdown writeup draft. One offline file, like recon's report. `privesc.md` and `privesc.json`
+  hold the same results.
+- A second box in the test lab for `privesc`, with planted weaknesses and decoys.
+
+### Changed
+
+- `toolkit doctor` also checks for `ssh`, which `privesc --ssh` uses.
+- The getting started guide has a section on what to do after you get a shell.
+
 ## 0.3.4 - 2026-12-09
 
 ### Added

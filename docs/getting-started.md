@@ -1,6 +1,6 @@
 # Getting started
 
-A step-by-step guide from a fresh machine to your first recon report. If you already know your
+A step-by-step guide from a fresh machine to your first recon report, and on to root. If you already know your
 way around Linux, the [README](../README.md) is the quicker reference.
 
 > ⚠️ Only scan machines you own or are explicitly allowed to test, such as TryHackMe or Hack The
@@ -8,8 +8,8 @@ way around Linux, the [README](../README.md) is the quicker reference.
 
 **Contents:** [1. What you need](#1-what-you-need) · [2. Install](#2-install) ·
 [3. Your first scan](#3-your-first-scan) · [4. Reading the results](#4-reading-the-results) ·
-[5. Everyday use](#5-everyday-use) · [6. Updating and uninstalling](#6-updating-and-uninstalling) ·
-[7. Troubleshooting](#7-troubleshooting)
+[5. After you get a shell](#5-after-you-get-a-shell) · [6. Everyday use](#6-everyday-use) ·
+[7. Updating and uninstalling](#7-updating-and-uninstalling) · [8. Troubleshooting](#8-troubleshooting)
 
 ---
 
@@ -78,7 +78,7 @@ pipx install soul-toolkit
 ```
 
 That installs the latest release from PyPI. For a specific version, use
-`pipx install soul-toolkit==0.3.4`. For the newest unreleased code from GitHub, use
+`pipx install soul-toolkit==0.4.0`. For the newest unreleased code from GitHub, use
 `pipx install git+https://github.com/Soulsagate/soul-toolkit`.
 
 ### Step 3: check the setup
@@ -129,8 +129,8 @@ sudo "$(which toolkit)" recon 10.10.42.17 --writeup --room "Room Name"
   you pass it the full path to the command.
 - **`--writeup --room ...`** also starts a writeup file for you. It's optional.
 
-**4. Wait.** You'll see three stages: a full port sweep, a service/version scan on the open ports,
-then follow-up modules for each service (web, FTP, SMB and so on). A typical box takes 2-10
+**4. Wait.** It works in stages: a full port sweep, a service/version scan on the open ports, a UDP scan
+(with `sudo`), then follow-up modules for each service (web, FTP, SMB and so on). A typical box takes 2-10
 minutes. Want a faster first look? Add `--profile quick`.
 
 ---
@@ -175,7 +175,44 @@ toolkit config | grep output      # check it's picked up
 
 ---
 
-## 5. Everyday use
+## 5. After you get a shell
+
+You're on the box as an ordinary user and want root. `toolkit privesc` looks around with a read-only
+script and ranks the ways up. **Run `toolkit` on your own machine**, not on the target.
+
+**You have an SSH login** (many practice rooms give you one):
+
+```bash
+toolkit privesc --ssh bob@10.10.42.17
+```
+
+Type `yes` if it asks about the host key, then the user's password.
+
+**You have a reverse shell instead:**
+
+```bash
+toolkit privesc --serve
+```
+
+It prints a one-liner. Paste that into your shell on the target, and the results come back by
+themselves. No `curl` on the box? Use `toolkit privesc --serve --wget`.
+
+Then open the report it names at the end:
+
+```bash
+xdg-open results/10.10.42.17/privesc.html
+```
+
+- **Start with route 1** and work down the numbers. Click a route to see why it works and what to do.
+- **Check which machine a command is for.** Each one says "Run on the target" or "Run on your own
+  machine". Most belong on the target, so log in there in a second terminal.
+- **Mark each route** as worked or not, and add a note. **Copy writeup draft** then gives you all of it
+  as Markdown for your notes.
+- **A dashed line means check first.** It rests on a version number or a guess.
+
+---
+
+## 6. Everyday use
 
 ```bash
 # The normal full run
@@ -210,11 +247,11 @@ toolkit recon --list-modules
 didn't finish. Run again with `--resume` to pick up where you left off.
 
 For every setting, see `toolkit recon --help` and the README's
-[Usage](../README.md#usage) and [Config file](../README.md#config-file) sections.
+[Recon usage](../README.md#recon-usage) and [Config file](../README.md#config-file) sections.
 
 ---
 
-## 6. Updating and uninstalling
+## 7. Updating and uninstalling
 
 ```bash
 pipx upgrade soul-toolkit          # update to the latest release
@@ -227,7 +264,7 @@ Installed it from GitHub before version 0.3.2? Switch to the PyPI release once w
 
 ---
 
-## 7. Troubleshooting
+## 8. Troubleshooting
 
 **`toolkit: command not found`**
 `~/.local/bin` isn't on your PATH yet. Run `pipx ensurepath`, then open a new terminal. If you
@@ -235,6 +272,19 @@ installed with a venv instead of pipx, activate it first: `source .venv/bin/acti
 
 **`sudo: toolkit: command not found`**
 `sudo` doesn't search your personal PATH. Use `sudo "$(which toolkit)" recon ...`.
+
+**`invalid choice: 'privesc'`**
+You have a version from before 0.4.0. Run `pipx upgrade soul-toolkit`.
+
+**`privesc --ssh` says `no matching host key type found`**
+The box runs an old SSH server that current `ssh` clients refuse by default. Allow it for this run:
+`toolkit privesc --ssh bob@10.10.42.17 --ssh-option HostKeyAlgorithms=+ssh-rsa`.
+
+**`privesc --serve` never gets an answer**
+- The one-liner has to contain *your* VPN address (`ip -br addr show tun0`). If it doesn't, add
+  `--ip` with the right one.
+- A firewall on your machine may block the port. Try another one, such as `--port 4444`.
+- Paste it into the shell on the **target**, while `toolkit` keeps waiting on your machine.
 
 **`error: externally-managed-environment`** when running `pip install`
 Your distro protects its system Python. Install with `pipx` (step 2), or, if you're working on
