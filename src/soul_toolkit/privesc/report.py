@@ -99,6 +99,12 @@ def render_markdown(r: PrivescResult) -> str:
             add(f"- **{lead.title}** - {lead.why}{cmd}")
         add("")
 
+    if r.not_checked:
+        add("## Could not check")
+        add("")
+        lines += [f"- {x}" for x in r.not_checked]
+        add("")
+
     if r.checked_clean:
         add("## Checked, nothing found")
         add("")
@@ -115,6 +121,7 @@ def to_dict(r: PrivescResult) -> dict:
         "findings": [vars(x) for x in r.findings],
         "leads": [vars(x) for x in r.leads],
         "checked_clean": r.checked_clean,
+        "not_checked": r.not_checked,
     }
 
 

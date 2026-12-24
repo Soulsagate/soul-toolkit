@@ -63,18 +63,19 @@ def _to_text(data: str | bytes | None) -> str:
     return data
 
 
-def run(cmd: list[str], timeout: float | None = None) -> CommandResult:
-    """Run *cmd* and capture its output. Never raises on non-zero exit.
+def run(cmd: list[str], timeout: float | None = None, stdin: str | None = None) -> CommandResult:
+    """Run *cmd* and capture its output, feeding it *stdin* if given. Never raises on non-zero exit.
 
     After stop_all() it starts nothing and returns a failed result straight away."""
     start = time.monotonic()
     if _stopping.is_set():
         return CommandResult(cmd, -1, "", "not started: run interrupted", 0.0)
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE if stdin is not None else None, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True, errors="replace")
     with _lock:
         _active.add(proc)
     try:
-        out, err = proc.communicate(timeout=timeout)
+        out, err = proc.communicate(stdin, timeout=timeout)
         return CommandResult(cmd, proc.returncode, out, err, time.monotonic() - start)
     except subprocess.TimeoutExpired:
         proc.kill()

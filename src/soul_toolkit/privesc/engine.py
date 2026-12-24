@@ -11,8 +11,9 @@ The analysis and the report are the same whichever way the facts arrive.
 from __future__ import annotations
 
 import http.server
+import sys
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from soul_toolkit.core import runner
@@ -29,8 +30,9 @@ from soul_toolkit.recon.leads import WHERE_TO_START
 class PrivescConfig:
     mode: str                      # "serve" | "ssh" | "file"
     output: Path = Path("results")
-    name: str = "local"            # subfolder under results/ (target name or IP)
+    name: str = ""                 # subfolder under results/ (default: the target's address)
     host: str = ""                 # ssh: user@host or host
+    ssh_options: list[str] = field(default_factory=list)  # ssh: extra `-o` options
     port: int = 8000               # serve: listen port
     bind_ip: str = ""              # serve: address shown in the one-liner (auto if empty)
     wget: bool = False             # serve: offer a wget one-liner instead of curl
@@ -44,9 +46,13 @@ def run_privesc(cfg: PrivescConfig, log: Logger) -> PrivescResult:
         facts = parse(text)
     except CollectorError as exc:
         raise PrivescError(str(exc)) from None
-    result = analyze(facts)
+    cfg.name = cfg.name or facts.hostname or "target"
+    result = analyze(facts, cfg.host.rpartition("@")[2] or "TARGET_IP")
     _report(cfg, result, log)
     return result
+
+
+MAX_RESULT = 20 * 1024 * 1024  # bytes accepted from the target
 
 
 class PrivescError(RuntimeError):
@@ -69,8 +75,12 @@ def _collect_ssh(cfg: PrivescConfig, log: Logger) -> str:
     runner.require("ssh", "Install OpenSSH (e.g. `sudo pacman -S openssh`).")
     log.info(f"Running the collector over SSH on {cfg.host} (read-only)...")
     # Feed the script on stdin so nothing is written to the target's disk.
-    res = runner.run(["ssh", "-o", "BatchMode=no", cfg.host, "sh -s"], timeout=cfg.timeout)
-    if res.returncode != 0 and "##SOUL-PRIVESC" not in res.stdout:
+    # ssh asks for a password on the terminal itself, so that still works.
+    options = [arg for opt in cfg.ssh_options for arg in ("-o", opt)]
+    res = runner.run(["ssh", *options, "--", cfg.host, "sh -s"], timeout=cfg.timeout, stdin=collector.script_text())
+    if res.timed_out:
+        raise PrivescError(f"the collector didn't finish within {cfg.timeout}s (raise it with --wait)")
+    if "##SOUL-PRIVESC" not in res.stdout:
         msg = (res.stderr.strip().splitlines() or ["ssh failed"])[-1]
         raise PrivescError(f"SSH collection failed: {msg}")
     return res.stdout
@@ -99,12 +109,18 @@ def _collect_serve(cfg: PrivescConfig, log: Logger) -> str:
                 self.send_error(404)
 
         def do_POST(self):
-            length = int(self.headers.get("Content-Length", 0))
-            received["text"] = self.rfile.read(length).decode("utf-8", errors="replace")
+            length = self.headers.get("Content-Length", "")
+            size = int(length) if length.isdigit() else 0
+            text = self.rfile.read(min(size, MAX_RESULT)).decode("utf-8", errors="replace")
+            if "##SOUL-PRIVESC" not in text:  # a port scanner, or the script never ran: keep waiting
+                self.send_error(400)
+                log.warn(f"Ignored a reply from {self.client_address[0]} that isn't collector output")
+                return
+            received["text"], received["from"] = text, self.client_address[0]
             self.send_response(200)
             self.end_headers()
             self.wfile.write(b"ok\n")
-            log.ok(f"Results received from {self.client_address[0]} ({length} bytes)")
+            log.ok(f"Results received from {self.client_address[0]} ({size} bytes)")
             done.set()
 
     try:
@@ -114,6 +130,8 @@ def _collect_serve(cfg: PrivescConfig, log: Logger) -> str:
                            "Pick another with --port.") from None
 
     oneliner = collector.oneliner(ip, cfg.port, wget=cfg.wget)
+    if log.quiet:  # still needed to use the command at all
+        print(oneliner, file=sys.stderr, flush=True)
     log.info("Paste this in your shell on the target (it changes nothing on the box):")
     log.line("")
     log.line(f"    {oneliner}")
@@ -130,7 +148,9 @@ def _collect_serve(cfg: PrivescConfig, log: Logger) -> str:
     finally:
         server.shutdown()
         server.server_close()
-    return received.get("text", "")
+    cfg.name = cfg.name or received["from"]  # same folder recon uses: results/<ip>/
+    cfg.host = received["from"]
+    return received["text"]
 
 
 # --------------------------------------------------------------------------- report
@@ -145,6 +165,8 @@ def _report(cfg: PrivescConfig, result: PrivescResult, log: Logger) -> None:
     high = sum(1 for x in result.findings if x.severity in ("high", "medium"))
     log.ok(f"{len(result.findings)} finding(s), {high} medium/high")
     _print_where_to_start(result, log)
+    for item in result.not_checked:
+        log.warn(f"Could not check {item}")
     log.ok(f"Report: {md}  (JSON: {js.name})")
     log.ok(f"Saved in: {display_path(outdir)}/")
     log.line(f"    open the report: {open_command(md)}")
@@ -152,14 +174,22 @@ def _report(cfg: PrivescConfig, result: PrivescResult, log: Logger) -> None:
 
 def _print_where_to_start(result: PrivescResult, log: Logger) -> None:
     top = result.leads[:WHERE_TO_START]
+    if result.facts.is_root:
+        log.ok("You're already root on this host - nothing to escalate.")
+        return
+    if log.quiet:  # -q: only the ranked leads, on stdout
+        for i, lead in enumerate(top, 1):
+            print(f"{i}. {lead.title}\n   {lead.command}")
+        return
     if not top:
         log.warn("No obvious route found - read the findings and try LinPEAS/pspy.")
         return
     log.ok("Where to start:")
     for i, lead in enumerate(top, 1):
         log.line(f"    {i}. {lead.title}")
+        log.line(f"       why:  {lead.why}")
         if lead.command:
-            log.line(f"       $ {lead.command}")
+            log.line(f"       next: {lead.command}")
 
 
 _SAFE = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")

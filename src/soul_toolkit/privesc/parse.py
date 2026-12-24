@@ -21,7 +21,7 @@ class CollectorError(ValueError):
 
 @dataclass
 class MarkedPath:
-    """A path the collector tested: W writable, R readable, '-' neither, x absent."""
+    """A path the collector tested: W writable, R readable, '-' neither, x absent, N absent but creatable."""
 
     mark: str
     path: str
@@ -36,7 +36,7 @@ class MarkedPath:
 
     @property
     def present(self) -> bool:
-        return self.mark != "x"
+        return self.mark not in "xN"
 
 
 @dataclass
@@ -86,7 +86,7 @@ class Facts:
         """Parse a section of `<mark> <path>` lines."""
         out = []
         for line in self.lines(section):
-            if len(line) > 2 and line[1] == " " and line[0] in "WR-x":
+            if len(line) > 2 and line[1] == " " and line[0] in "WR-xN":
                 out.append(MarkedPath(line[0], line[2:]))
         return out
 

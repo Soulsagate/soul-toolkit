@@ -208,18 +208,21 @@ def add_privesc_parser(sub: argparse._SubParsersAction) -> None:
     mode.add_argument("--script", action="store_true",
                       help="print the read-only collector script and exit (copy it to the target yourself)")
 
+    src.add_argument("--ssh-option", action="append", default=[], metavar="OPT",
+                     help="extra ssh -o option, repeatable (old boxes: --ssh-option HostKeyAlgorithms=+ssh-rsa)")
+
     serve = p.add_argument_group("serve options")
     serve.add_argument("--port", type=int, default=8000, metavar="N", help="port to listen on (default 8000)")
     serve.add_argument("--ip", metavar="ADDR", help="address to show in the one-liner (default: auto-detect)")
     serve.add_argument("--wget", action="store_true", help="give a wget one-liner instead of curl")
     serve.add_argument("--wait", type=int, default=600, metavar="SEC",
-                       help="seconds to wait for the target to call back (default 600)")
+                       help="seconds to wait for the target's results, --ssh too (default 600)")
 
     out = p.add_argument_group("output")
-    out.add_argument("-n", "--name", help="label for the results subfolder (default: the host or 'local')")
+    out.add_argument("-n", "--name", help="results subfolder (default: the target's IP; its hostname with --file)")
     out.add_argument("-o", "--output", help="output directory (default: ./results)")
     out.add_argument("-v", "--verbose", action="store_true", help="show the commands being run")
-    out.add_argument("-q", "--quiet", action="store_true", help="only print warnings and errors")
+    out.add_argument("-q", "--quiet", action="store_true", help="print only the ranked leads")
     out.add_argument("--no-banner", action="store_true",
                      help="don't print the S0UL banner (it only shows in an interactive terminal)")
     p.set_defaults(func=cmd_privesc)
@@ -242,9 +245,9 @@ def cmd_privesc(args: argparse.Namespace) -> int:
         if not infile.is_file():
             log.error(f"file not found: {infile}")
             return 2
-        mode, host, name = "file", "", args.name or "local"
+        mode, host, name = "file", "", args.name or ""
     elif args.serve:
-        mode, host, name = "serve", "", args.name or "target"
+        mode, host, name = "serve", "", args.name or ""
     else:
         log.error("pick how to collect: --serve, --ssh USER@HOST, --file FILE, or --script")
         return 2
@@ -254,6 +257,7 @@ def cmd_privesc(args: argparse.Namespace) -> int:
         output=Path(args.output).expanduser() if args.output else Path("results"),
         name=name,
         host=host,
+        ssh_options=args.ssh_option,
         port=args.port,
         bind_ip=args.ip or "",
         wget=args.wget,

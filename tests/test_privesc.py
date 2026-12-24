@@ -196,3 +196,73 @@ def test_cli_privesc_has_no_banner_in_piped_output(capsys, tmp_path):
     cli.main(["privesc", "--file", str(FIXTURE), "-o", str(tmp_path), "-q"])
     err = capsys.readouterr().err
     assert "____" not in err  # banner suppressed when stderr isn't a TTY
+
+
+# --------------------------------------------------------------------------- regressions
+
+def _facts(user_id="uid=1000(bob) gid=1000(bob) groups=1000(bob)", **sections):
+    body = f"##SOUL-PRIVESC v1\n##BEGIN meta\nuser=bob\nid={user_id}\n##END meta\n"
+    for name, text in sections.items():
+        body += f"##BEGIN {name}\n{text}\n##END {name}\n"
+    return parse(body)
+
+
+def test_ssh_mode_sends_the_collector_on_stdin(monkeypatch, tmp_path):
+    from soul_toolkit.core.log import Logger
+    from soul_toolkit.privesc import engine
+
+    calls = []
+
+    def fake_run(cmd, timeout=None, stdin=None):
+        calls.append((cmd, stdin))
+        return engine.runner.CommandResult(cmd, 0, FIXTURE.read_text(), "", 0.1)
+
+    monkeypatch.setattr(engine.runner, "require", lambda *a: "ssh")
+    monkeypatch.setattr(engine.runner, "run", fake_run)
+    cfg = engine.PrivescConfig("ssh", tmp_path, "box", host="bob@10.10.42.17", ssh_options=["Port=2222"])
+    engine.run_privesc(cfg, Logger(quiet=True))
+    cmd, stdin = calls[0]
+    assert stdin == collector.script_text()
+    assert cmd == ["ssh", "-o", "Port=2222", "--", "bob@10.10.42.17", "sh -s"]
+
+
+def test_runner_feeds_stdin():
+    from soul_toolkit.core import runner
+
+    assert runner.run(["cat"], timeout=10, stdin="hello").stdout == "hello"
+
+
+def test_sudo_needing_a_password_is_not_reported_as_clean():
+    r = analyze(_facts(sudo="##password-required"))
+    assert "sudo rights" not in r.checked_clean
+    assert r.not_checked and r.leads[0].kind == "sudo-password"
+
+
+def test_sudo_as_another_user_is_not_called_root():
+    r = analyze(_facts(sudo="    (anna) NOPASSWD: /bin/bash"))
+    assert [ld.kind for ld in r.leads] == ["sudo-user"]
+
+
+def test_suid_file_reader_is_not_called_a_shell():
+    r = analyze(_facts(suid="/usr/bin/base64"))
+    assert r.leads[0].kind == "suid-file" and "read any file" in r.leads[0].title
+
+
+def test_root_gets_no_leads():
+    r = analyze(_facts("uid=0(root) gid=0(root) groups=0(root)", suid="/usr/bin/find"))
+    assert r.leads == [] and r.findings == []
+
+
+def test_quiet_prints_only_the_leads(capsys, tmp_path):
+    assert cli.main(["privesc", "--file", str(FIXTURE), "-o", str(tmp_path), "-q"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out.startswith("1. ") and captured.err == ""
+
+
+@pytest.mark.parametrize("version, vulnerable", [
+    ("1.8.31", True), ("1.8.32", False), ("1.9.5p1", True), ("1.9.5p2", False), ("1.9.15p5", False),
+])
+def test_baron_samedit_version_range(version, vulnerable):
+    facts = _facts()
+    facts.meta["sudo_version"] = f"Sudo version {version}"
+    assert any(ld.kind == "sudo-baron-samedit" for ld in analyze(facts).leads) is vulnerable

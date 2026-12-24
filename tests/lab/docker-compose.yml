@@ -40,6 +40,14 @@ services:
     cap_add: [DAC_READ_SEARCH]
     tmpfs: [/srv/nfs]   # ganesha needs a filesystem with NFS file handles; overlayfs has none
 
+  privesc:        # a second box for `toolkit privesc`: SSH login guest / guest, several ways to root
+    build: privesc
+    hostname: privesc-lab
+    init: true
+    networks:
+      lab:
+        ipv4_address: 172.29.99.20
+
 networks:
   lab:
     ipam:

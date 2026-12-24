@@ -416,6 +416,9 @@ toolkit privesc --serve
 # 2. Collect over an existing SSH login
 toolkit privesc --ssh bob@10.10.42.17
 
+#    Old boxes that only offer an ssh-rsa host key:
+toolkit privesc --ssh user@10.10.42.17 --ssh-option HostKeyAlgorithms=+ssh-rsa
+
 # 3. Analyze collector output you captured yourself
 toolkit privesc --script > collect.sh     # read it, copy it to the target, run it, save the output
 toolkit privesc --file collect-out.txt

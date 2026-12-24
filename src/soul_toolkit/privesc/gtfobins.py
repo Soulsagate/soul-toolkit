@@ -1,113 +1,77 @@
-"""A small, static table of binaries that give a shell via SUID or sudo.
+"""A small, static table of binaries that matter when they are SUID or allowed in sudo.
 
-This is not a mirror of GTFOBins - it is the common set that actually turns up on
-CTF boxes, so the analyzer can say *why* a SUID file or sudo entry matters and
-link to the full technique. Each entry links to its GTFOBins page.
+This is not a mirror of GTFOBins - it is the common set that turns up on CTF boxes, so the
+analyzer can say *why* an entry matters and link to the full technique.
 
-`suid` means "exploitable when the file is SUID-root"; `sudo` means "exploitable
-when you can run it via sudo". Most entries are both.
+Each binary has an effect for sudo and one for SUID, because they differ. `sudo less` gives a
+root shell, but a SUID `less` only reads root's files (the shell it spawns drops privileges):
+
+  shell    a root shell
+  write    change any file as the owner (then e.g. /etc/passwd)
+  read     read any file as the owner (then e.g. /etc/shadow)
+  limited  only works on some versions or distros
+  ""       no known use
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
 class Gtfo:
     name: str
-    suid: bool
-    sudo: bool
-    note: str = ""
+    sudo: str
+    suid: str
 
     @property
     def url(self) -> str:
         return f"https://gtfobins.github.io/gtfobins/{self.name}/"
 
 
-# Keyed by binary basename. Kept deliberately short and high-signal.
-_ENTRIES = [
-    Gtfo("bash", True, True, "spawns a shell directly"),
-    Gtfo("sh", True, True),
-    Gtfo("dash", True, True),
-    Gtfo("ash", True, True),
-    Gtfo("zsh", True, True),
-    Gtfo("ksh", True, True),
-    Gtfo("find", True, True, "find ... -exec /bin/sh runs as the owner"),
-    Gtfo("vim", True, True, "vim -c ':!/bin/sh'"),
-    Gtfo("vi", True, True),
-    Gtfo("rvim", True, True),
-    Gtfo("nano", True, True, "nano can run commands and read any file"),
-    Gtfo("pico", True, True),
-    Gtfo("less", True, True, "!/bin/sh from the pager"),
-    Gtfo("more", True, True),
-    Gtfo("man", True, True),
-    Gtfo("awk", True, True, "awk 'BEGIN{system(\"/bin/sh\")}'"),
-    Gtfo("gawk", True, True),
-    Gtfo("nawk", True, True),
-    Gtfo("sed", True, True),
-    Gtfo("ed", True, True),
-    Gtfo("python", True, True, "python -c 'import os; os.execl(...)'"),
-    Gtfo("python2", True, True),
-    Gtfo("python3", True, True),
-    Gtfo("perl", True, True),
-    Gtfo("ruby", True, True),
-    Gtfo("lua", True, True),
-    Gtfo("node", True, True),
-    Gtfo("php", True, True),
-    Gtfo("env", True, True, "env /bin/sh"),
-    Gtfo("nmap", True, True, "old nmap has --interactive"),
-    Gtfo("tar", True, True, "tar --to-command or checkpoint action"),
-    Gtfo("zip", True, True),
-    Gtfo("gdb", True, True),
-    Gtfo("make", True, True),
-    Gtfo("tee", True, True, "write to any file as the owner"),
-    Gtfo("dd", True, True, "overwrite any file as the owner"),
-    Gtfo("cp", True, True, "copy over a file you don't own"),
-    Gtfo("mv", True, True),
-    Gtfo("cat", True, True, "read any file as the owner"),
-    Gtfo("head", True, True),
-    Gtfo("tail", True, True),
-    Gtfo("base64", True, True, "read any file, base64-encoded"),
-    Gtfo("xxd", True, True),
-    Gtfo("chmod", True, True),
-    Gtfo("chown", True, True),
-    Gtfo("socat", True, True),
-    Gtfo("wget", True, True, "write files / exfiltrate as the owner"),
-    Gtfo("curl", True, True),
-    Gtfo("ftp", True, True),
-    Gtfo("systemctl", True, True, "run a unit as root"),
-    Gtfo("docker", False, True, "docker run -v /:/mnt mounts the host as root"),
-    Gtfo("nohup", True, True),
-    Gtfo("start-stop-daemon", True, True),
-    Gtfo("busybox", True, True, "busybox sh"),
-    Gtfo("flock", True, True),
-    Gtfo("ionice", True, True),
-    Gtfo("stdbuf", True, True),
-    Gtfo("time", True, True),
-    Gtfo("timeout", True, True),
-    Gtfo("xargs", True, True),
-]
+# (sudo effect, SUID effect) -> names
+_TABLE: dict[tuple[str, str], str] = {
+    ("shell", "shell"): "bash dash zsh ksh find env python perl php node gdb make nohup flock ionice nice "
+                        "stdbuf time timeout xargs start-stop-daemon busybox systemctl docker taskset setarch",
+    ("shell", "write"): "vim vi nano sed ed",
+    ("shell", "read"): "less more awk gawk nawk",
+    ("shell", "limited"): "tar zip nmap lua",
+    ("shell", ""): "sh ash ruby man ftp socat apt apt-get git mysql journalctl screen tmux watch iftop",
+    ("write", "write"): "tee dd cp mv chmod chown wget",
+    ("read", "read"): "cat head tail base64 xxd curl strings cut sort diff",
+}
 
-BY_NAME = {e.name: e for e in _ENTRIES}
+BY_NAME = {n: Gtfo(n, sudo, suid) for (sudo, suid), names in _TABLE.items() for n in names.split()}
 
-# SUID files that ship on every Linux box and are not privesc routes on their own.
-# Keeping them out of the "Where to start" list is most of what makes the output
-# readable compared with a raw `find -perm -4000`.
+# Same program under another name: Debian's vim.basic, python3.8, perl5.30.0, mawk...
+_ALIASES = {"rvim": "vim", "view": "vim", "vimdiff": "vim", "pico": "nano", "mawk": "awk", "nodejs": "node"}
+
+# SUID files that ship with common distros and are not routes on their own. Keeping them out of
+# the results is most of what makes the output readable next to a raw `find -perm -4000`.
 COMMON_SUID = frozenset({
-    "sudo", "su", "mount", "umount", "passwd", "gpasswd", "chsh", "chfn",
-    "newgrp", "pkexec", "fusermount", "fusermount3", "ping", "ping6",
-    "ntfs-3g", "dbus-daemon-launch-helper", "polkit-agent-helper-1",
-    "snap-confine", "ssh-keysign", "pppd", "at", "chage", "expiry",
-    "unix_chkpwd", "mount.nfs", "umount.nfs", "vmware-user-suid-wrapper",
-    "login", "utempter",
+    "sudo", "sudoedit", "su", "mount", "umount", "passwd", "gpasswd", "chsh", "chfn", "newgrp",
+    "newuidmap", "newgidmap", "pkexec", "fusermount", "fusermount3", "ping", "ping6", "traceroute6.iputils",
+    "ntfs-3g", "dbus-daemon-launch-helper", "polkit-agent-helper-1", "snap-confine", "ssh-keysign",
+    "ssh-agent", "pppd", "at", "chage", "expiry", "crontab", "wall", "write", "write.ul", "bsd-write",
+    "unix_chkpwd", "pam_extrausers_chkpwd", "mount.nfs", "umount.nfs", "mount.cifs",
+    "vmware-user-suid-wrapper", "login", "utempter", "locate", "mlocate", "plocate", "dotlockfile", "Xorg.wrap",
+    "lxc-user-nic", "eject", "dmcrypt-get-device",
 })
-
-
-def lookup(path: str) -> Gtfo | None:
-    """Match a full path like /usr/bin/find to its GTFOBins entry, if any."""
-    return BY_NAME.get(path.rsplit("/", 1)[-1])
 
 
 def basename(path: str) -> str:
     return path.rsplit("/", 1)[-1]
+
+
+def lookup(path: str) -> Gtfo | None:
+    """Match a path like /usr/bin/python3.8 to its entry, if any."""
+    name = basename(path)
+    if name in BY_NAME:
+        return BY_NAME[name]
+    stem = name.split(".", 1)[0]                      # vim.basic -> vim
+    for candidate in (name, stem, re.sub(r"[\d.]+$", "", name)):   # python3.8 -> python
+        candidate = _ALIASES.get(candidate, candidate)
+        if candidate in BY_NAME:
+            return BY_NAME[candidate]
+    return None

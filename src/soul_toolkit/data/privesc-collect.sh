@@ -28,6 +28,13 @@ mark_path() {
     else printf -- '- %s\n' "$1"; fi
 }
 
+mark_job() {
+    # Like mark_path, for something cron runs. Directories and devices (/, /dev/null) aren't
+    # jobs. "N path" = the script doesn't exist but we could create it.
+    if [ -f "$1" ]; then mark_path "$1"
+    elif [ ! -e "$1" ] && [ -w "$(dirname "$1")" ]; then printf 'N %s\n' "$1"; fi
+}
+
 printf '##SOUL-PRIVESC v%s\n' "$SOUL_PRIVESC_VERSION"
 
 # ---- meta ---------------------------------------------------------------
@@ -51,7 +58,9 @@ emit_end meta
 # ---- sudo rights (no password prompt, never triggers one) ---------------
 emit_begin sudo
 # -n never prompts; if a password is required it just fails, changing nothing.
-sudo -n -l 2>/dev/null
+if command -v sudo >/dev/null 2>&1; then
+    sudo -n -l 2>/dev/null </dev/null || printf '##password-required\n'
+fi
 emit_end sudo
 
 # ---- SUID / SGID binaries ----------------------------------------------
@@ -81,8 +90,7 @@ emit_begin cron_files
 for d in /etc/cron.d /etc/cron.hourly /etc/cron.daily /etc/cron.weekly /etc/cron.monthly; do
     [ -d "$d" ] || continue
     for f in "$d"/*; do
-        [ -e "$f" ] || continue
-        mark_path "$f"
+        [ -f "$f" ] && mark_path "$f"
     done
 done
 emit_end cron_files
@@ -91,11 +99,25 @@ emit_end cron_files
 emit_begin cron_scripts
 for src in /etc/crontab /etc/cron.d/*; do
     [ -r "$src" ] || continue
-    # Pull absolute paths that look like scripts out of the cron lines.
-    awk '/^[^#]/ { for (i=1;i<=NF;i++) if ($i ~ /^\//) print $i }' "$src" 2>/dev/null
-done | sort -u | while read -r p; do
-    [ -n "$p" ] && mark_path "$p"
-done
+    # Absolute paths in jobs root runs, plus a bare command name (field 7), which cron looks up
+    # in the PATH set in that file.
+    cron_path=$(sed -n 's/^PATH=//p' "$src" 2>/dev/null | head -n1)
+    awk '/^[ \t]*[0-9*@]/ { u = ($1 ~ /^@/) ? 2 : 6
+        if ($u != "root") next
+        for (i=u+1;i<=NF;i++) if ($i ~ /^\//) print $i
+        if ($(u+1) ~ /^[A-Za-z0-9_.-]+$/) print "BARE " $(u+1) }' "$src" 2>/dev/null |
+    while read -r a b; do
+        if [ "$a" != BARE ]; then mark_job "$a"; continue; fi
+        case $b in cd|test|command|root|run-parts|if|exec) continue ;; esac
+        old_ifs=$IFS; IFS=:
+        for d in ${cron_path:-/usr/bin:/bin}; do
+            # The first match runs, unless an earlier PATH folder is writable by us.
+            if [ -f "$d/$b" ]; then mark_path "$d/$b"; break; fi
+            if [ -d "$d" ] && [ -w "$d" ]; then printf 'N %s\n' "$d/$b"; break; fi
+        done
+        IFS=$old_ifs
+    done
+done | sort -u
 emit_end cron_scripts
 
 # ---- systemd timers -----------------------------------------------------
@@ -137,7 +159,8 @@ emit_end ssh_keys
 emit_begin configs
 # Config files we can read that mention a password. Scoped to the usual spots so
 # this stays fast; the analyzer only reports the paths, never the contents here.
-for base in /var/www /home /opt /etc; do
+# From /etc only application folders: stock system files mention passwords all the time.
+for base in /var/www /home /opt /srv /etc/openvpn /etc/mysql /etc/phpmyadmin /etc/wordpress /etc/tomcat*; do
     [ -d "$base" ] || continue
     grep -rIl -e 'password' -e 'passwd' -e 'DB_PASS' "$base" 2>/dev/null
 done | grep -Ev '\.(png|jpg|gif|svg|woff2?|ttf|min\.js|min\.css)$' | sort -u | head -n 25
