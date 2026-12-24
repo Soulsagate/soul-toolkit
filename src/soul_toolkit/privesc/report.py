@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from soul_toolkit import __version__
-from soul_toolkit.privesc.analyze import PrivescResult
+from soul_toolkit.privesc.analyze import PrivescResult, runs_on
 from soul_toolkit.privesc.report_html import render_html
 from soul_toolkit.recon import leads as leads_mod
 
@@ -64,7 +64,12 @@ def render_markdown(r: PrivescResult) -> str:
         for i, lead in enumerate(top, 1):
             add(f"{i}. **{lead.title}**  ")
             add(f"   {lead.why}")
-            if lead.command:
+            if runs_on(lead) == "read":
+                add("")
+                add(f"   Method: {lead.command}")
+            elif lead.command:
+                add("")
+                add(f"   {'On your own machine' if runs_on(lead) == 'you' else 'On the target'}:")
                 add("")
                 add(_indent(_fence(lead.command, "bash"), "   "))
             add("")
@@ -96,8 +101,8 @@ def render_markdown(r: PrivescResult) -> str:
         add("## Other routes to try")
         add("")
         for lead in rest:
-            cmd = f" `{lead.command}`" if lead.command else ""
-            add(f"- **{lead.title}** - {lead.why}{cmd}")
+            cmd = lead.command if runs_on(lead) == "read" else f"`{lead.command}`"
+            add(f"- **{lead.title}** - {lead.why} {cmd}")
         add("")
 
     if r.not_checked:

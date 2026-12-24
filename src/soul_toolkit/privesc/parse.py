@@ -91,8 +91,13 @@ class Facts:
         return out
 
 
+# Everything here comes from the target and is printed to our terminal later, so escape codes and
+# stray carriage returns (from a copied terminal) are dropped.
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+
 def parse(text: str) -> Facts:
-    lines = text.splitlines()
+    lines = [_CONTROL.sub("", line) for line in text.split("\n")]
     facts = Facts()
     for line in lines:
         m = _HEADER.match(line)

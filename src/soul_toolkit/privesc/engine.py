@@ -11,6 +11,7 @@ The analysis and the report are the same whichever way the facts arrive.
 from __future__ import annotations
 
 import http.server
+import ipaddress
 import sys
 import threading
 from dataclasses import dataclass, field
@@ -22,7 +23,7 @@ from soul_toolkit.privesc import collector
 from soul_toolkit.privesc.analyze import PrivescResult, analyze, runs_on
 from soul_toolkit.privesc.parse import CollectorError, parse
 from soul_toolkit.privesc.report import write_reports
-from soul_toolkit.recon.engine import display_path, open_command
+from soul_toolkit.recon.engine import display_path, hand_back, open_command, sudo_owner
 from soul_toolkit.recon.leads import WHERE_TO_START
 
 
@@ -47,7 +48,8 @@ def run_privesc(cfg: PrivescConfig, log: Logger) -> PrivescResult:
     except CollectorError as exc:
         raise PrivescError(str(exc)) from None
     cfg.name = cfg.name or facts.hostname or "target"
-    result = analyze(facts, cfg.host.rpartition("@")[2] or "TARGET_IP")
+    address = cfg.host.rpartition("@")[2] or (cfg.name if _is_ip(cfg.name) else "TARGET_IP")
+    result = analyze(facts, address)
     _report(cfg, result, log)
     return result
 
@@ -82,6 +84,10 @@ def _collect_ssh(cfg: PrivescConfig, log: Logger) -> str:
         raise PrivescError(f"the collector didn't finish within {cfg.timeout}s (raise it with --wait)")
     if "##SOUL-PRIVESC" not in res.stdout:
         msg = (res.stderr.strip().splitlines() or ["ssh failed"])[-1]
+        if "no matching host key type" in res.stderr:
+            msg += "\n    This is an old SSH server. Add: --ssh-option HostKeyAlgorithms=+ssh-rsa"
+        elif "no matching key exchange method" in res.stderr:
+            msg += "\n    This is an old SSH server. Add: --ssh-option KexAlgorithms=+diffie-hellman-group14-sha1"
         raise PrivescError(f"SSH collection failed: {msg}")
     return res.stdout
 
@@ -157,7 +163,9 @@ def _collect_serve(cfg: PrivescConfig, log: Logger) -> str:
 
 def _report(cfg: PrivescConfig, result: PrivescResult, log: Logger) -> None:
     outdir = cfg.output / _safe(cfg.name)
+    new_base = not cfg.output.exists()
     md, js = write_reports(result, outdir)
+    hand_back(sudo_owner(), outdir, cfg.output if new_base else None)
 
     f = result.facts
     log.ok(f"Collected from {f.user}@{f.hostname or 'target'} "
@@ -194,6 +202,14 @@ def _print_where_to_start(result: PrivescResult, log: Logger) -> None:
         log.line(f"       why:  {lead.why}")
         if lead.command:
             log.line(f"       {_NEXT[runs_on(lead)]}: {lead.command}")
+
+
+def _is_ip(text: str) -> bool:
+    try:
+        ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    return True
 
 
 _SAFE = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")

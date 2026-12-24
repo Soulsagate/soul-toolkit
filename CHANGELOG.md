@@ -6,17 +6,28 @@ All notable changes to this project. The format is based on
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-24
+
 ### Added
 
-- New `toolkit privesc` command: Linux privilege-escalation enumeration. A read-only collector
-  runs on a box you already have a shell on (via `--serve`, `--ssh`, or `--file`), and the output
-  is ranked into a "Where to start" list, the same style as recon. Checks sudo rights (mapped to
-  GTFOBins), SUID/SGID, capabilities, cron and writable cron scripts, writable systemd units,
-  dangerous groups (docker/lxd/disk/shadow), writable critical files, readable `/etc/shadow`, NFS
-  `no_root_squash`, SSH keys and password-bearing configs, and sudo/kernel versions (Baron
-  Samedit, PwnKit, Dirty Pipe). Runs no exploits and changes nothing on the target. Report lands
-  at `results/<ip>/`: `privesc.html` (a map of the routes to root, where you can mark what you
-  tried, keep notes and copy a writeup draft), `privesc.md` and `privesc.json`.
+- **`toolkit privesc`**: Linux privilege escalation. It looks at a box you have a shell on with a
+  read-only script and ranks the routes from your user to root. Get the facts over SSH (`--ssh`),
+  through a one-liner you paste into a reverse shell (`--serve`), or from output you bring back
+  yourself (`--file`).
+- It checks sudo rights and SUID programs against the 460 or so programs GTFOBins lists, plus
+  capabilities, cron (editable scripts, missing scripts found through cron's own `PATH`, wildcards),
+  file permissions, groups, passwords left in files, NFS exports, MySQL running as root, and
+  versions with known flaws. It also says what it could not check.
+- **`privesc.html`**: a map of the routes. Pick one to see why it works, what to do, which machine
+  to do it on, and how to tell it worked. Mark what you tried, keep notes, and copy them out as a
+  Markdown writeup draft. One offline file, like recon's report. `privesc.md` and `privesc.json`
+  hold the same results.
+- A second box in the test lab for `privesc`, with planted weaknesses and decoys.
+
+### Changed
+
+- `toolkit doctor` also checks for `ssh`, which `privesc --ssh` uses.
+- The getting started guide has a section on what to do after you get a shell.
 
 ## 0.3.4 - 2026-12-09
 

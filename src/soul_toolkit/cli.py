@@ -220,7 +220,7 @@ def add_privesc_parser(sub: argparse._SubParsersAction) -> None:
 
     out = p.add_argument_group("output")
     out.add_argument("-n", "--name", help="results subfolder (default: the target's IP; its hostname with --file)")
-    out.add_argument("-o", "--output", help="output directory (default: ./results)")
+    out.add_argument("-o", "--output", help="output directory (default: the config file's, else ./results)")
     out.add_argument("-v", "--verbose", action="store_true", help="show the commands being run")
     out.add_argument("-q", "--quiet", action="store_true", help="print only the ranked leads")
     out.add_argument("--no-banner", action="store_true",
@@ -231,12 +231,18 @@ def add_privesc_parser(sub: argparse._SubParsersAction) -> None:
 def cmd_privesc(args: argparse.Namespace) -> int:
     from soul_toolkit.privesc import collector
     from soul_toolkit.privesc.engine import PrivescConfig, PrivescError, run_privesc
+    from soul_toolkit.recon.settings import ConfigError, default_config_path, load_config
 
     log = Logger(verbose=args.verbose, quiet=args.quiet)
 
     if args.script:
         print(collector.script_text(), end="")
         return 0
+    try:   # one results folder for both commands
+        config, _, _ = load_config(default_config_path())
+    except ConfigError as exc:
+        log.error(str(exc))
+        return 2
 
     if args.ssh:
         mode, host, name = "ssh", args.ssh, args.name or args.ssh.rpartition("@")[2]
@@ -254,7 +260,7 @@ def cmd_privesc(args: argparse.Namespace) -> int:
 
     cfg = PrivescConfig(
         mode=mode,
-        output=Path(args.output).expanduser() if args.output else Path("results"),
+        output=Path(args.output or config.get("output") or "results").expanduser(),
         name=name,
         host=host,
         ssh_options=args.ssh_option,
@@ -292,7 +298,7 @@ def cmd_privesc(args: argparse.Namespace) -> int:
 
 def add_doctor_parser(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("doctor", help="check which external tools are installed and how to install the rest",
-                       description="Check every external tool recon uses, what each enables, and print the "
+                       description="Check every external tool the toolkit uses, what each enables, and print the "
                                    "install commands for Arch, Debian/Kali and macOS.")
     p.add_argument("--all", action="store_true", help="print install commands for every tool, not just missing ones")
     p.set_defaults(func=cmd_doctor)

@@ -245,7 +245,7 @@ def test_sudo_as_another_user_is_not_called_root():
 
 def test_suid_file_reader_is_not_called_a_shell():
     r = analyze(_facts(suid="/usr/bin/base64"))
-    assert r.leads[0].kind == "suid-file" and "read any file" in r.leads[0].title
+    assert r.leads[0].kind == "suid-file" and "read root's files" in r.leads[0].title
 
 
 def test_root_gets_no_leads():
@@ -339,7 +339,7 @@ User user may run the following commands on this host:
 
 def test_many_sudo_entries_become_one_route():
     r = analyze(_facts(sudo=OLD_SUDO))
-    assert [ld.kind for ld in r.leads] == ["sudo-gtfo", "sudo-preload", "sudo-other"]
+    assert [ld.kind for ld in r.leads] == ["sudo-gtfo", "sudo-preload", "sudo-file"]
     assert r.leads[0].title.startswith("sudo find, or 9 others")
     assert "apache2" in r.leads[2].title
     assert sum(x.title.endswith("no password") for x in r.findings) == 11   # each still has its own evidence
@@ -395,3 +395,119 @@ def test_html_links_findings_to_their_route(result):
     from soul_toolkit.privesc.report_html import render_html
 
     assert 'data-goto="1"' in render_html(result)
+
+
+# --------------------------------------------------------------------------- found on real boxes
+
+def _kinds(**sections):
+    return [ld.kind for ld in analyze(_facts(**sections)).leads]
+
+
+def test_mysql_running_as_root_is_a_route():
+    line = "root      2297 /usr/sbin/mysqld --basedir=/usr --user=root --port=3306"
+    assert "mysql-root" in _kinds(procs=f"root 2172 /bin/sh /usr/bin/mysqld_safe\n{line}")
+    assert "mysql-root" not in _kinds(procs="root 2172 /bin/sh /usr/bin/mysqld_safe")   # that wrapper always is
+
+
+def test_cron_wildcard_only_counts_in_a_writable_folder():
+    r = analyze(_facts(cron_wildcards="W /home/user|/usr/local/bin/compress.sh|tar czf /tmp/backup.tar.gz *"))
+    assert r.leads[0].kind == "cron-wildcard" and "tar * in /home/user" in r.leads[0].title
+    assert _kinds(cron_wildcards="- /etc|/usr/local/bin/compress.sh|tar czf /tmp/backup.tar.gz *") == []
+
+
+def test_login_files_come_before_package_defaults():
+    r = analyze(_facts(configs="/etc/mysql/my.cnf\n/etc/openvpn/auth.txt\n/home/user/.irssi/config"))
+    assert r.leads[0].command == "cat /etc/openvpn/auth.txt"
+    assert r.findings[0].data["lines"][-1] == "/etc/mysql/my.cnf"
+
+
+def test_preload_route_explains_the_steps():
+    lead = next(ld for ld in analyze(_facts(sudo=OLD_SUDO)).leads if ld.kind == "sudo-preload")
+    assert "gcc" in lead.command and "sudo LD_PRELOAD=" in lead.command and "_init" in lead.why
+
+
+def test_suid_owned_by_another_user_is_not_called_root():
+    r = analyze(_facts(suid_other="anna /usr/local/bin/tool"))
+    assert [ld.kind for ld in r.leads] == ["suid-owner"] and "anna" in r.leads[0].title
+
+
+def test_same_sudo_program_with_and_without_arguments():
+    rules = "    (root) /usr/bin/find /var/log\n    (root) /usr/bin/find"
+    assert "sudo-gtfo" in _kinds(sudo=rules)
+
+
+@pytest.mark.parametrize("line, kinds", [
+    ("/usr/bin/newuidmap cap_setuid=ep", []),                      # ships that way
+    ("/usr/bin/python3.8 cap_setuid+ep", ["caps-setuid"]),
+    ("/opt/thing cap_setuid+ep", ["suid-unknown"]),                # may lead nowhere, so it isn't called root
+    ("/opt/thing cap_setgid+ep", ["suid-unknown"]),
+])
+def test_capabilities(line, kinds):
+    assert _kinds(caps=line) == kinds
+
+
+@pytest.mark.parametrize("version, flagged", [
+    ("pkexec version 0.105", True), ("pkexec version 126", False), ("", True),
+])
+def test_pwnkit_skips_fixed_polkit(version, flagged):
+    facts = _facts(suid="/usr/bin/pkexec")
+    facts.meta["pkexec_version"] = version
+    assert any(ld.kind == "pwnkit" for ld in analyze(facts).leads) is flagged
+
+
+@pytest.mark.parametrize("kernel, kind", [
+    ("5.13.0-30-generic", "kernel-dirtypipe"), ("5.15.0-25-generic", "kernel-dirtypipe"), ("5.15.25", None),
+    ("5.10.102", None), ("5.16.11", None), ("6.1.0", None), ("2.6.32-5-amd64", "kernel-dirtycow"),
+    ("4.4.0-21-generic", "kernel-dirtycow"), ("4.4.26", None), ("4.9.0-6-amd64", None), ("", None),
+])
+def test_kernel_ranges(kernel, kind):
+    facts = _facts()
+    facts.meta["kernel"] = kernel
+    assert [ld.kind for ld in analyze(facts).leads] == ([kind] if kind else [])
+
+
+def test_escape_codes_and_carriage_returns_are_dropped():
+    text = "##SOUL-PRIVESC v1\r\n##BEGIN meta\r\nuser=bob\x1b[31m\r\n##END meta\r\n"
+    assert parse(text).user == "bob[31m"
+
+
+def test_results_go_to_the_config_files_folder(tmp_path, monkeypatch):
+    from soul_toolkit.recon import settings
+
+    ini = tmp_path / "config.ini"
+    ini.write_text(f"[recon]\noutput = {tmp_path / 'kept'}\n")
+    monkeypatch.setattr(settings, "default_config_path", lambda: ini)
+    assert cli.main(["privesc", "--file", str(FIXTURE), "-n", "10.10.42.17", "-q"]) == 0
+    page = (tmp_path / "kept" / "10.10.42.17" / "privesc.md").read_text()
+    assert "10.10.42.17:/srv/share" in page   # an IP given with -n is used in the commands
+
+
+def test_old_ssh_servers_get_a_hint(monkeypatch, tmp_path):
+    from soul_toolkit.core.log import Logger
+    from soul_toolkit.privesc import engine
+
+    err = "Unable to negotiate with 10.10.42.17 port 22: no matching host key type found. Their offer: ssh-rsa"
+    monkeypatch.setattr(engine.runner, "require", lambda *a: "ssh")
+    monkeypatch.setattr(engine.runner, "run", lambda cmd, **k: engine.runner.CommandResult(cmd, 255, "", err, 0.1))
+    with pytest.raises(engine.PrivescError, match="ssh-option HostKeyAlgorithms"):
+        engine.run_privesc(engine.PrivescConfig("ssh", tmp_path, host="u@10.10.42.17"), Logger(quiet=True))
+
+
+def test_markdown_says_where_to_run_each_command(result):
+    text = render_markdown(result)
+    assert "On the target:" in text and "Method: https://gtfobins" in text
+    assert "```bash\n   https://" not in text
+
+
+def test_gtfobins_table_is_complete_and_well_formed():
+    table = gtfobins.table()
+    assert len(table) > 400
+    effects = {e.sudo for e in table.values()} | {e.suid for e in table.values()}
+    assert effects <= {"shell", "write", "read", "limited", ""}
+    assert gtfobins.lookup("/usr/bin/python3.8").name == "python"
+    assert gtfobins.lookup("/usr/bin/vim.basic").name == "vim"
+    assert (gtfobins.lookup("/bin/less").sudo, gtfobins.lookup("/usr/sbin/apache2").sudo) == ("shell", "read")
+
+
+def test_fixed_programs_in_sudo_are_still_only_a_maybe():
+    assert _kinds(sudo="    (root) NOPASSWD: /usr/sbin/service ssh status") == ["sudo-other"]

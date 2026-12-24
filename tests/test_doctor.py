@@ -54,7 +54,7 @@ def test_missing_optional_tools_kali(monkeypatch):
     assert rc == 0
     assert "[--  ] searchsploit" in out and "exploits: Exploit-DB lookups" in out
     kali = out[out.index("Kali / Parrot (this machine):"):out.index("Arch /")]
-    assert "sudo apt install ffuf exploitdb smbclient nfs-common snmp onesixtyone seclists" in kali
+    assert "sudo apt install ffuf exploitdb smbclient nfs-common snmp onesixtyone openssh-client seclists" in kali
     assert "gitlab.com" not in kali
     assert "yay -S exploitdb onesixtyone seclists" in out
     assert "brew install ffuf exploitdb samba net-snmp" in out and "SecLists.git" in out and "toolkit config" in out

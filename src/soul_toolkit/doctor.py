@@ -41,6 +41,8 @@ TOOLS: tuple[Tool, ...] = (
          ("pacman", "net-snmp"), ("apt", "snmp"), ("brew", "net-snmp")),
     Tool("onesixtyone", False, "snmp: faster community check (snmpwalk is used without it)",
          ("aur", "onesixtyone"), ("apt", "onesixtyone"), ("none", "onesixtyone: not needed, snmpwalk covers it")),
+    Tool("ssh", False, "privesc: collecting over an SSH login (--ssh)",
+         ("pacman", "openssh"), ("apt", "openssh-client"), ("builtin", "")),
 )
 
 PLATFORMS = {

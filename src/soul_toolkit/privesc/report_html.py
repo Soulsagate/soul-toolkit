@@ -37,7 +37,8 @@ LINES = {x.key: x for x in (
     Line("read", "Reads root's files", "Gives hashes or passwords",
          "You can read a file that is normally root-only, such as <code>/etc/shadow</code>.", False),
     Line("user", "Another account", "Then run privesc again",
-         "Run <code>id</code>. It should show the other user. Run privesc again from there.", False),
+         "Run <code>id</code>. It should show the other user. If that isn't root, run privesc again from there.",
+         False),
     Line("look", "Needs a look", "May lead nowhere",
          "There is no set answer here. Mark it once you know either way.", False),
 )}
@@ -45,6 +46,7 @@ LINES = {x.key: x for x in (
 _KIND_LINE = {
     "writable-passwd": "write", "writable-sudoers": "write", "writable-ldso": "write",
     "shadow-readable": "read", "shadow-group": "read", "disk-group": "read", "adm-group": "read",
+    "suid-owner": "user",
     "sudo-user": "user", "ssh-key": "user", "creds-config": "user", "history": "user",
     "sudo-other": "look", "sudo-password": "look", "suid-unknown": "look", "suid-limited": "look",
     "sgid-gtfo": "look",
@@ -53,7 +55,7 @@ _KIND_LINE = {
 # Routes that rest on a guess (a version number, a file that might hold a password), not on a
 # permission the collector saw. Drawn dashed.
 _CHECK_FIRST = frozenset({
-    "pwnkit", "suid-known-bad", "sudo-baron-samedit", "kernel-dirtypipe", "kernel-dirtycow",
+    "pwnkit", "mysql-root", "suid-known-bad", "sudo-baron-samedit", "kernel-dirtypipe", "kernel-dirtycow",
     "sudo-other", "sudo-password",
     "suid-unknown", "suid-limited", "sgid-gtfo", "creds-config", "history", "ssh-key", "adm-group", "writable-ldso",
 })
@@ -61,7 +63,7 @@ _CHECK_FIRST = frozenset({
 
 def line_for(lead: Lead) -> Line:
     if lead.kind in ("sudo-file", "suid-file"):
-        return LINES["write" if "write any" in lead.title else "read"]
+        return LINES["write" if "change root" in lead.title else "read"]
     return LINES[_KIND_LINE.get(lead.kind, "root")]
 
 
@@ -81,10 +83,13 @@ _IDEAS = {
     "creds": "People leave passwords and keys in files, then use the same ones elsewhere.",
     "version": "Old software can have a published flaw. The version number is only a hint, because fixes are often "
                "added without changing it.",
+    "service": "A server that runs as root does everything as root. If it can be made to run a command or write a "
+               "file, so can you.",
     "unit": "systemd starts services from small text files. Whoever edits one decides what runs, and as whom.",
 }
 _IDEA_FOR = {
-    "cron-writable": "cron", "nfs-norootsquash": "nfs", "caps-setuid": "caps", "writable-unit": "unit",
+    "cron-writable": "cron", "cron-wildcard": "cron", "mysql-root": "service",
+    "nfs-norootsquash": "nfs", "caps-setuid": "caps", "writable-unit": "unit",
     "creds-config": "creds", "ssh-key": "creds", "history": "creds", "pwnkit": "version",
     "kernel-dirtypipe": "version", "kernel-dirtycow": "version", "suid-known-bad": "version",
     "sudo-baron-samedit": "version", "sgid-gtfo": "suid", "shadow-readable": "files",

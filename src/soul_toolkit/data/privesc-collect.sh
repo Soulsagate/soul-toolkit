@@ -55,6 +55,11 @@ elif [ -r /etc/redhat-release ]; then
 fi
 printf 'path=%s\n' "$PATH"
 printf 'shell=%s\n' "$SHELL"
+# From here on, also look where ordinary users' PATH often doesn't: getcap lives in /sbin on Debian.
+PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"
+if command -v pkexec >/dev/null 2>&1; then
+    printf 'pkexec_version=%s\n' "$(pkexec --version 2>/dev/null | head -n1)"
+fi
 sudo_v=$(sudo -V 2>/dev/null | head -n1)
 [ -n "$sudo_v" ] && printf 'sudo_version=%s\n' "$sudo_v"
 emit_end meta
@@ -78,11 +83,18 @@ emit_end sudo
 
 # ---- SUID / SGID binaries ----------------------------------------------
 emit_begin suid
-find / -perm -4000 -type f 2>/dev/null
+find / -path /proc -prune -o -perm -4000 -type f -user root -print 2>/dev/null
 emit_end suid
 
+# SUID files owned by someone else give you that account, not root: "<owner> <path>".
+emit_begin suid_other
+find / -path /proc -prune -o -perm -4000 -type f ! -user root -print 2>/dev/null | while read -r p; do
+    printf '%s %s\n' "$(ls -ld "$p" 2>/dev/null | awk '{ print $3 }')" "$p"
+done
+emit_end suid_other
+
 emit_begin sgid
-find / -perm -2000 -type f 2>/dev/null
+find / -path /proc -prune -o -perm -2000 -type f -print 2>/dev/null
 emit_end sgid
 
 # ---- file capabilities --------------------------------------------------
@@ -133,6 +145,36 @@ for src in /etc/crontab /etc/cron.d/*; do
 done | sort -u
 emit_end cron_scripts
 
+# Root jobs that run tar, rsync, chown... on a bare `*`. If we can write to the folder it runs in,
+# file names there become options. "W <folder>|<where>|<line>", or "-" when we can't write to it.
+emit_begin cron_wildcards
+wildcards() {
+    # stdin: shell lines; $1: where they come from. Follows `cd` so we know the folder.
+    awk '{ line = $0; sub(/^[ \t]+/, "", line); if (line ~ /^#/) next
+        if (match(line, /(^|[ ;&(])cd[ \t]+\/[^ ;&|)]*/)) {
+            dir = substr(line, RSTART, RLENGTH); sub(/^.*cd[ \t]+/, "", dir) }
+        if (line ~ /(^|[ \/;&|])(tar|rsync|chown|chmod|7z|7za|zip)[ \t]/ && line ~ /[ \t]\*([ \t;&|)]|$)/)
+            print (dir == "" ? "?" : dir) "|" line }' 2>/dev/null |
+    while IFS='|' read -r dir line; do
+        if [ -d "$dir" ] && [ -w "$dir" ]; then m=W; else m=-; fi
+        printf '%s %s|%s|%s\n' "$m" "$dir" "$1" "$line"
+    done
+}
+for src in /etc/crontab /etc/cron.d/*; do
+    [ -r "$src" ] || continue
+    awk '/^[ \t]*[0-9*@]/ { u = ($1 ~ /^@/) ? 2 : 6; if ($u != "root") next
+        for (i=1;i<=u;i++) $i=""; print }' "$src" 2>/dev/null | wildcards "$src"
+    awk '/^[ \t]*[0-9*@]/ { u = ($1 ~ /^@/) ? 2 : 6; if ($u == "root")
+        for (i=u+1;i<=NF;i++) if ($i ~ /^\//) print $i }' "$src" 2>/dev/null
+done | while read -r a b; do
+    # Lines from wildcards() already have their marker; the rest are script paths to look inside.
+    case $a in
+        W|-) printf '%s %s\n' "$a" "$b" ;;
+        /*) [ -f "$a" ] && [ -r "$a" ] && [ "$(head -c 2 "$a" 2>/dev/null)" = '#!' ] && wildcards "$a" <"$a" ;;
+    esac
+done | sort -u
+emit_end cron_wildcards
+
 # ---- systemd timers -----------------------------------------------------
 emit_begin timers
 if command -v systemctl >/dev/null 2>&1; then
@@ -173,22 +215,29 @@ emit_begin configs
 # Config files we can read that mention a password. Scoped to the usual spots so
 # this stays fast; the analyzer only reports the paths, never the contents here.
 # From /etc only application folders: stock system files mention passwords all the time.
-for base in /var/www /home /opt /srv /etc/openvpn /etc/mysql /etc/phpmyadmin /etc/wordpress /etc/tomcat*; do
-    [ -d "$base" ] || continue
-    grep -rIl -e 'password' -e 'passwd' -e 'DB_PASS' "$base" 2>/dev/null
-done | grep -Ev '\.(png|jpg|gif|svg|woff2?|ttf|min\.js|min\.css)$' | sort -u | head -n 25
+{
+    for base in /var/www /home /opt /srv /etc/openvpn /etc/mysql /etc/phpmyadmin /etc/wordpress /etc/tomcat*; do
+        [ -d "$base" ] || continue
+        grep -rIl -e 'password' -e 'passwd' -e 'DB_PASS' "$base" 2>/dev/null
+    done
+    # A VPN config can name a file that holds the login. It may not contain the word "password".
+    find /home /etc/openvpn /opt -maxdepth 4 \( -name '*.ovpn' -o -name '*.conf' \) -type f 2>/dev/null |
+    while read -r v; do awk '$1 == "auth-user-pass" && $2 != "" { print $2 }' "$v" 2>/dev/null; done |
+    while read -r a; do [ -f "$a" ] && [ -r "$a" ] && printf '%s\n' "$a"; done
+} | grep -Ev '\.(png|jpg|gif|svg|woff2?|ttf|js|css|c|h|cpp|o|md|rst|pyc)$' |
+    grep -Eiv '/(linpeas|linenum|lse|linux-exploit-suggester|les|pspy)[^/]*$|history$' | sort -u | head -n 40
 emit_end configs
 
 emit_begin history
-for h in /home/*/.bash_history /root/.bash_history /home/*/.zsh_history; do
-    [ -r "$h" ] || continue
+for h in /home/*/.*history /root/.*history; do
+    [ -f "$h" ] && [ -r "$h" ] && [ -s "$h" ] || continue
     printf 'R %s\n' "$h"
 done 2>/dev/null | head -n 20
 emit_end history
 
 # ---- processes (pspy-lite: a single snapshot of what runs as root) ------
 emit_begin procs
-ps -eo user,pid,cmd 2>/dev/null | grep -E '^root' | grep -Ev 'ps -eo|\[' | head -n 40
+ps -eo user,pid,cmd 2>/dev/null | grep -E '^root' | grep -Ev 'ps -eo|\[' | head -n 120
 emit_end procs
 
 printf '##SOUL-PRIVESC-END\n'

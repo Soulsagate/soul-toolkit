@@ -1,19 +1,20 @@
-# soul-lab: a deliberately vulnerable box for testing
+# soul-lab: two deliberately vulnerable boxes for testing
 
-A small "CTF box" built from standard Ubuntu packages, so you can try `toolkit recon` (and
-develop modules) without touching anything you don't own. All services answer on one IP,
-**172.29.99.10**, on a private Docker network. Nothing is published on your host's ports.
+Built from standard Ubuntu packages, so you can try the toolkit (and work on it) without touching
+anything you don't own. **172.29.99.10** is for `toolkit recon`, with every service on one IP;
+**172.29.99.20** is for `toolkit privesc`. Both sit on a private Docker network. Nothing is published on your host's ports.
 
 ```bash
 docker compose -f tests/lab/docker-compose.yml up -d --build   # first build takes a few minutes
 toolkit recon 172.29.99.10
+toolkit privesc --ssh guest@172.29.99.20                        # password: guest
 docker compose -f tests/lab/docker-compose.yml down
 ```
 
 `pytest tests/test_lab.py` does the same automatically (it is skipped when Docker isn't
 available; `SOUL_LAB_KEEP=1` leaves the lab running afterwards).
 
-## What's on it
+## 172.29.99.10: recon
 
 | Port | Service | The weakness |
 |---|---|---|
@@ -25,6 +26,20 @@ available; `SOUL_LAB_KEEP=1` leaves the lab running afterwards).
 
 Each service runs in its own container (`ftp/`, `web/`, `smb/`, `nfs/`); they share the
 network namespace of a tiny `box` container so they look like one machine.
+
+## 172.29.99.20: privesc
+
+Log in over SSH as `guest` / `guest`. What's planted:
+
+| Where | The weakness |
+|---|---|
+| sudo | `find` as root; `bash` as `anna` |
+| cron | an editable script, a missing script in `/tmp`, a `tar *` in guest's home folder |
+| SUID, capabilities | SUID `base64`, `cap_setuid` on a copy of Python, a SUID program owned by `anna` |
+| files | a password in a web config, a login file that a VPN config points to |
+
+And what must **not** be reported as a route: `sudo service ssh status` (fixed arguments),
+`/dev/null` in a cron line, a `tar *` in a folder guest can't write to.
 
 ## Requirements and notes
 
