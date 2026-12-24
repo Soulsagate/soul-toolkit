@@ -52,7 +52,8 @@ _KIND_LINE = {
 # Routes that rest on a guess (a version number, a file that might hold a password), not on a
 # permission the collector saw. Drawn dashed.
 _CHECK_FIRST = frozenset({
-    "pwnkit", "sudo-baron-samedit", "kernel-dirtypipe", "kernel-dirtycow", "sudo-other", "sudo-password",
+    "pwnkit", "suid-known-bad", "sudo-baron-samedit", "kernel-dirtypipe", "kernel-dirtycow",
+    "sudo-other", "sudo-password",
     "suid-unknown", "suid-limited", "sgid-gtfo", "creds-config", "history", "ssh-key", "adm-group", "writable-ldso",
 })
 

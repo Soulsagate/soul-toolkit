@@ -43,6 +43,7 @@ _TABLE: dict[tuple[str, str], str] = {
 }
 
 BY_NAME = {n: Gtfo(n, sudo, suid) for (sudo, suid), names in _TABLE.items() for n in names.split()}
+ORDER = tuple(BY_NAME)   # simplest first within each effect
 
 # Same program under another name: Debian's vim.basic, python3.8, perl5.30.0, mawk...
 _ALIASES = {"rvim": "vim", "view": "vim", "vimdiff": "vim", "pico": "nano", "mawk": "awk", "nodejs": "node"}

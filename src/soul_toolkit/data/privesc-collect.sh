@@ -61,9 +61,18 @@ emit_end meta
 
 # ---- sudo rights (no password prompt, never triggers one) ---------------
 emit_begin sudo
-# -n never prompts; if a password is required it just fails, changing nothing.
+# -n never prompts; if a password is required it just fails, changing nothing. sudo 1.7 rejects
+# -n together with -l, so there we use -S, which reads the (empty) password from stdin instead.
 if command -v sudo >/dev/null 2>&1; then
-    sudo -n -l 2>/dev/null </dev/null || printf '##password-required\n'
+    if rules=$(sudo -n -l 2>&1 </dev/null); then
+        printf '%s\n' "$rules"
+    else
+        case $rules in
+            *"may not run sudo"*) ;;
+            *usage:*) sudo -S -l 2>/dev/null </dev/null || printf '##password-required\n' ;;
+            *) printf '##password-required\n' ;;
+        esac
+    fi
 fi
 emit_end sudo
 

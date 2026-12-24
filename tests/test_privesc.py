@@ -324,3 +324,53 @@ def test_html_shows_a_check_that_was_blocked():
 def test_reports_include_html(result, tmp_path):
     md, _ = write_reports(result, tmp_path)
     assert md.with_suffix(".html").is_file()
+
+
+# --------------------------------------------------------------------------- old boxes
+
+OLD_SUDO = """Matching Defaults entries for user on this host:
+    env_reset, env_keep+=LD_PRELOAD, env_keep+=LD_LIBRARY_PATH
+
+User user may run the following commands on this host:
+""" + "\n".join(f"    (root) NOPASSWD: {p}" for p in (
+    "/usr/sbin/iftop", "/usr/bin/find", "/usr/bin/nano", "/usr/bin/vim", "/usr/bin/man", "/usr/bin/awk",
+    "/usr/bin/less", "/usr/bin/ftp", "/usr/bin/nmap", "/usr/sbin/apache2", "/bin/more"))
+
+
+def test_many_sudo_entries_become_one_route():
+    r = analyze(_facts(sudo=OLD_SUDO))
+    assert [ld.kind for ld in r.leads] == ["sudo-gtfo", "sudo-preload", "sudo-other"]
+    assert r.leads[0].title.startswith("sudo find, or 9 others")
+    assert "apache2" in r.leads[2].title
+    assert sum(x.title.endswith("no password") for x in r.findings) == 11   # each still has its own evidence
+
+
+@pytest.mark.parametrize("name, known", [
+    ("exim-4.84-3", True), ("exim-4.86.1", True), ("exim-4.86.2", False), ("exim-4.94", False), ("exim4", False),
+])
+def test_old_suid_exim_is_recognised(name, known):
+    r = analyze(_facts(suid=f"/usr/sbin/{name}"))
+    assert (r.leads[0].kind == "suid-known-bad") is known
+
+
+@pytest.mark.parametrize("answer, code, expected", [
+    ("usage: sudo -h | -K", 1, "    (root) NOPASSWD: /usr/bin/find"),    # sudo 1.7: -n and -l don't mix
+    ("sudo: a password is required", 1, "##password-required"),
+    ("Sorry, user bob may not run sudo on box.", 1, ""),
+    ("    (root) /usr/bin/less", 0, "    (root) /usr/bin/less"),
+])
+def test_collector_reads_sudo_on_old_and_new_versions(tmp_path, answer, code, expected):
+    import os
+    import re
+    import subprocess
+
+    fake = tmp_path / "sudo"
+    fake.write_text(f"""#!/bin/sh
+if [ "$1" = -S ]; then echo '    (root) NOPASSWD: /usr/bin/find'; exit 0; fi
+echo '{answer}'; exit {code}
+""")
+    fake.chmod(0o755)
+    block = re.search(r"emit_begin sudo\n(.*?)emit_end sudo", collector.script_text(), re.S).group(1)
+    out = subprocess.run(["sh", "-c", block], capture_output=True, text=True,
+                         env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}).stdout
+    assert out.rstrip("\n") == expected

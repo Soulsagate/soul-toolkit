@@ -35,6 +35,7 @@ SCORES: dict[str, int] = {
     "shadow-readable": 86,      # /etc/shadow readable -> crack hashes offline
     "nfs-norootsquash": 82,     # exported share with no_root_squash
     "pwnkit": 78,               # pkexec present (CVE-2021-4034) - confirm the version
+    "suid-known-bad": 77,       # SUID program whose version has a published root exploit
     "sudo-baron-samedit": 76,   # sudo in the CVE-2021-3156 range - confirm the version
     "disk-group": 72,           # disk group = raw read of the filesystem
     "sudo-user": 74,            # sudo as another, non-root user
@@ -137,6 +138,7 @@ def _check_sudo(f: Facts, c: _Collector) -> None:
                "sudo -l")
 
     seen: set[tuple[str, str]] = set()
+    unrestricted: dict[str, list[str]] = {}   # effect -> binaries you may run as root with any arguments
     for r in rules:
         if (r.runas, r.binary) in seen:
             continue
@@ -161,21 +163,39 @@ def _check_sudo(f: Facts, c: _Collector) -> None:
             c.finding("sudo", f"sudo: any command as root{tag}", "high", "This user may run anything as root.")
             c.lead("sudo-all", "sudo gives you a root shell", "This user can run anything as root.", "sudo -i")
         else:
-            _sudo_binary(c, r, base, tag, full)
+            _sudo_binary(c, r, base, tag, full, unrestricted)
+    _sudo_leads(c, unrestricted)
 
 
+MANY_SUDO = 3
 _EFFECT = {"shell": "root shell", "write": "write any file as root", "read": "read any file as root"}
 
 
-def _sudo_binary(c: _Collector, r: SudoRule, base: str, tag: str, full: str) -> None:
+def _sudo_leads(c: _Collector, unrestricted: dict[str, list[str]]) -> None:
+    """One route per binary, or a single route when there are many that all end the same way."""
+    for effect, paths in unrestricted.items():
+        kind, what = ("sudo-gtfo" if effect == "shell" else "sudo-file"), _EFFECT[effect]
+        names = [gtfobins.basename(p) for p in paths]
+        if len(paths) > MANY_SUDO:
+            best = min(paths, key=lambda p: gtfobins.ORDER.index(gtfobins.lookup(p).name))
+            c.lead(kind, f"sudo {gtfobins.basename(best)}, or {len(paths) - 1} others -> {what}",
+                   f"Any one of these works, as root with any arguments: {', '.join(names)}. The Sudo section "
+                   "of that page has the command.", gtfobins.lookup(best).url)
+            continue
+        for path, name in zip(paths, names):
+            c.lead(kind, f"sudo {name} -> {what}",
+                   f"You can run {path} as root, with any arguments. The Sudo section of that page has "
+                   "the command.", gtfobins.lookup(path).url)
+
+
+def _sudo_binary(c: _Collector, r: SudoRule, base: str, tag: str, full: str,
+                 unrestricted: dict[str, list[str]]) -> None:
     gt = gtfobins.lookup(r.binary)
     if gt and gt.sudo and not r.args:
         what = _EFFECT[gt.sudo]
         c.finding("sudo", f"sudo: {base} as root{tag}", "high",
                   f"You can run `{r.binary}` as root with any arguments: {what}.", {"url": gt.url})
-        c.lead("sudo-gtfo" if gt.sudo == "shell" else "sudo-file", f"sudo {base} -> {what}",
-               f"You can run {r.binary} as root{tag}, with any arguments. The Sudo section of that page has "
-               "the command.", gt.url)
+        unrestricted.setdefault(gt.sudo, []).append(r.binary)
         return
     fixed = " The arguments are fixed, so the usual tricks don't apply directly." if r.args else ""
     c.finding("sudo", f"sudo: {base} as root{tag}", "medium",
@@ -187,6 +207,9 @@ def _sudo_binary(c: _Collector, r: SudoRule, base: str, tag: str, full: str) -> 
 
 
 # --------------------------------------------------------------------------- suid / sgid
+
+_EXIM = re.compile(r"exim4?-(\d+)\.(\d+)(?:[.-](\d+))?$")   # e.g. exim-4.84-3
+
 
 def _check_suid(f: Facts, c: _Collector) -> None:
     unusual: list[str] = []
@@ -202,6 +225,16 @@ def _check_suid(f: Facts, c: _Collector) -> None:
                    "pkexec --version")
             continue
         if base in gtfobins.COMMON_SUID:
+            continue
+        exim = _EXIM.match(base)
+        if exim and tuple(int(x or 0) for x in exim.groups()) < (4, 86, 2):
+            version = base.partition("-")[2]
+            c.finding("suid", f"SUID exim {version} (CVE-2016-1531)", "medium",
+                      f"`{path}` is SUID. Exim before 4.86.2 gives any local user root if it was built with Perl "
+                      "support.")
+            c.lead("suid-known-bad", f"exim {version} has a known root exploit",
+                   f"{path} is SUID and older than 4.86.2, so it may be open to CVE-2016-1531. It only works if "
+                   "exim was built with Perl support.", "searchsploit CVE-2016-1531")
             continue
         gt = gtfobins.lookup(path)
         if gt and gt.suid == "limited":
@@ -515,7 +548,7 @@ def runs_on(lead: Lead) -> str:
     """Where a lead's command belongs: "target", "you" (the attacking machine) or "read" (a link)."""
     if lead.command.startswith("https://"):
         return "read"
-    return "you" if lead.kind == "nfs-norootsquash" else "target"
+    return "you" if lead.kind in ("nfs-norootsquash", "suid-known-bad") else "target"
 
 
 def analyze(facts: Facts, target: str = "TARGET_IP") -> PrivescResult:
